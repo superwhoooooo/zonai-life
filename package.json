@@ -1,0 +1,14 @@
+{
+  "name": "emberfall-isle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A free-roam three.js brawler using models from the three.js examples",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "node scripts/dev.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

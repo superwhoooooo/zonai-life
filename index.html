@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔥</text></svg>">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberfall Isle — a three.js free-roam brawler</title>
+<style>
+	:root { --gold: #f4c95d; --red: #e0483a; --ui: rgba(14, 18, 26, 0.72); }
+	* { box-sizing: border-box; }
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif; color: #f2ecdf; user-select: none; }
+	#game canvas { display: block; }
+	.hidden { display: none !important; }
+
+	/* ---------- HUD ---------- */
+	#hud { position: fixed; inset: 0; pointer-events: none; }
+	#stats { position: absolute; left: 20px; top: 18px; width: 300px; }
+	#stats .row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+	#lvl { width: 46px; height: 46px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe39a, #c28a1c 70%); color: #2a1a05; font-weight: 800; font-size: 20px; display: grid; place-items: center; border: 2px solid #fff3; box-shadow: 0 2px 10px #0008; }
+	.bars { flex: 1; }
+	.bar { position: relative; height: 14px; background: #0009; border: 1px solid #fff2; border-radius: 7px; overflow: hidden; margin-bottom: 4px; }
+	.bar > i { position: absolute; inset: 0; width: 100%; transform-origin: left; border-radius: 7px; transition: width .12s; }
+	.bar > b { position: absolute; inset: 0; font: 600 10px/14px sans-serif; text-align: center; color: #fff; text-shadow: 0 1px 2px #000; }
+	#hpbar > i { background: linear-gradient(#ff6b5b, #b8261b); }
+	#enbar { height: 7px; } #enbar > i { background: linear-gradient(#7ee8ff, #1f9fd1); }
+	#xpbar { height: 5px; } #xpbar > i { background: linear-gradient(#d39cff, #8b45d6); }
+	#purse { font-size: 15px; text-shadow: 0 1px 3px #000; display: flex; gap: 14px; }
+	#purse span b { color: var(--gold); }
+
+	.ab { position: relative; width: 58px; height: 58px; border-radius: 10px; background: var(--ui); border: 1px solid #fff3; display: grid; place-items: center; font-size: 24px; overflow: hidden; box-shadow: 0 3px 12px #0007; }
+	.ab small { position: absolute; bottom: 2px; left: 0; right: 0; text-align: center; font-size: 9px; color: #ddd; font-weight: 700; letter-spacing: .5px; }
+	.ab em { position: absolute; top: 2px; right: 4px; font-style: normal; font-size: 11px; font-weight: 800; color: var(--gold); }
+	/* TotK-style stamina wheel beside the hero */
+	#stwheel { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; opacity: 0; transition: opacity .35s; }
+	#stwheel svg { width: 100%; height: 100%; transform: rotate(-90deg); filter: drop-shadow(0 0 3px #000c); }
+	#stwheel circle { fill: none; stroke-width: 6; }
+	#stwheel .bg { stroke: #0a1a0c99; }
+	#stwheel .fg { stroke: #7dff5a; stroke-linecap: butt; stroke-dasharray: 106.8; transition: stroke .2s; }
+	#stwheel.low .fg { stroke: #ffd23f; }
+	#stwheel.ex .fg { stroke: #ff4a3a; } #stwheel.ex { animation: stflash .3s infinite alternate; }
+	#stwheel.endure .bg { stroke: #c8ff4a55; }
+	@keyframes stflash { to { filter: brightness(1.8); } }
+	/* equipped gear, bottom right */
+	#equip { position: absolute; right: 22px; bottom: 22px; display: flex; gap: 10px; align-items: flex-end; }
+	#equip > div { position: relative; width: 62px; height: 62px; border-radius: 50%; background: radial-gradient(circle, #1a2230dd, #0b0f16cc); border: 2px solid #d9c08a66; display: grid; place-items: center; box-shadow: 0 3px 12px #0008; }
+	#eq-uh { width: 44px !important; height: 44px !important; font-size: 20px; opacity: .45; transition: all .15s; }
+	#eq-uh.on { opacity: 1; border-color: #5dffb4 !important; box-shadow: 0 0 16px #5dffb488; background: #12352acc !important; }
+	#eq-w .none { font-size: 22px; opacity: .55; }
+	#eq-w .dur { position: absolute; left: 10px; right: 10px; bottom: 5px; height: 4px; border-radius: 2px; background: #0009; }
+	#eq-w .dur i { display: block; height: 100%; border-radius: 2px; }
+	/* quick-select strip (hold C / Z) */
+	#quick { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; }
+	#quick .qtitle { font: 700 12px sans-serif; letter-spacing: 3px; text-transform: uppercase; color: #d9c08a; margin-bottom: 6px; text-shadow: 0 1px 3px #000; }
+	#quick .qrow { display: flex; gap: 8px; justify-content: center; align-items: center; padding: 10px 16px; background: linear-gradient(90deg, transparent, #0b0f16dd 12%, #0b0f16dd 88%, transparent); }
+	#quick .qi { position: relative; width: 56px; height: 56px; border-radius: 10px; background: #ffffff10; border: 1px solid #fff2; display: grid; place-items: center; transition: transform .1s; }
+	#quick .qi.sel { transform: scale(1.25); border: 2px solid #ffe9a8; background: #ffe9a822; box-shadow: 0 0 18px #ffd56a66; }
+	#quick .qi.eq::after { content: ''; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: #7dff8a; box-shadow: 0 0 5px #7dff8a; }
+	#quick .qi em { position: absolute; right: 3px; bottom: 1px; font: 800 11px sans-serif; font-style: normal; color: #fff; text-shadow: 0 1px 2px #000; }
+	#quick .qi i { position: absolute; left: 6px; right: 6px; bottom: 4px; height: 3px; border-radius: 2px; }
+	#quick .qi .wimg { width: 44px; height: 44px; }
+	#quick .qname { margin-top: 8px; font: 700 17px Georgia, serif; color: #fff3d6; text-shadow: 0 2px 4px #000; }
+	#quick .qhelp { margin-top: 4px; font-size: 11px; color: #ccc; text-shadow: 0 1px 2px #000; }
+	/* full inventory */
+	#inv { position: fixed; inset: 0; z-index: 8; pointer-events: auto; background: linear-gradient(90deg, #070a10ee 0%, #070a10bb 36%, transparent 50%, #070a10bb 64%, #070a10ee 100%); font-size: 14px; }
+	#inv .tabs { position: absolute; top: 22px; left: 0; right: 0; display: flex; justify-content: center; gap: 6px; }
+	#inv .tab { padding: 8px 18px; border-radius: 18px; color: #bfb49a; font-weight: 700; letter-spacing: 1px; cursor: pointer; border: 1px solid transparent; }
+	#inv .tab.on { color: #fff3d6; background: #d9c08a22; border-color: #d9c08a88; box-shadow: 0 0 14px #d9c08a33; }
+	#inv .inv-left { position: absolute; left: 40px; top: 80px; width: 470px; }
+	#inv .grid { display: grid; grid-template-columns: repeat(6, 70px); gap: 8px; }
+	#inv .slot { position: relative; width: 70px; height: 70px; border-radius: 10px; background: #ffffff0c; border: 1px solid #ffffff1c; display: grid; place-items: center; cursor: pointer; font-size: 28px; }
+	#inv .slot.empty { cursor: default; opacity: .35; }
+	#inv .slot.sel { border: 2px solid #ffe9a8; background: #ffe9a81c; box-shadow: 0 0 16px #ffd56a55; }
+	#inv .slot.eq { background: #3a6a3a55; }
+	#inv .slot.eq::after { content: '✔'; position: absolute; top: 2px; left: 5px; font-size: 11px; color: #7dff8a; }
+	#inv .slot em { position: absolute; right: 5px; bottom: 2px; font: 800 12px sans-serif; font-style: normal; color: #fff; text-shadow: 0 1px 2px #000; }
+	#inv .slot .stars { position: absolute; left: 4px; bottom: 2px; font-size: 9px; color: #ffd56a; letter-spacing: -1px; }
+	#inv .slot i.dur { position: absolute; left: 8px; right: 8px; bottom: 5px; height: 3px; border-radius: 2px; }
+	#inv .slot .wimg, #inv .slot .aimg { width: 54px; height: 54px; }
+	.aimg { width: 22px; height: 22px; vertical-align: middle; object-fit: contain; filter: drop-shadow(0 1px 2px #000a); }
+	#inv .slotlabel { grid-column: 1 / -1; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #8f876f; margin-top: 6px; }
+	#inv .inv-right { position: absolute; right: 40px; top: 80px; width: 360px; }
+	#inv .detail h2 { margin: 0 0 4px; font: 700 24px Georgia, serif; color: #fff3d6; }
+	#inv .detail .sub { color: #d9c08a; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 12px; }
+	#inv .detail .big { font-size: 30px; font-weight: 800; margin: 6px 0; }
+	#inv .detail p { line-height: 1.5; color: #ddd4c0; margin: 8px 0; }
+	#inv .detail .fx { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; margin: 2px 4px 2px 0; background: #ffffff14; }
+	#inv .detail .bonus { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #ffffff0a; border: 1px solid #ffffff14; font-size: 13px; }
+	#inv .detail .bonus.on { border-color: #7dff8a88; background: #7dff8a14; }
+	#inv .detail .acts { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+	#inv .detail button { padding: 8px 16px; font-size: 14px; }
+	#inv .inv-stats { position: absolute; left: 40px; bottom: 60px; display: flex; gap: 18px; font-size: 15px; text-shadow: 0 1px 3px #000; }
+	#inv .inv-stats b { color: #ffe9a8; }
+	#inv .inv-stats .setb { color: #7dff8a; }
+	#inv .inv-help { position: absolute; left: 0; right: 0; bottom: 20px; text-align: center; font-size: 12px; color: #aaa; }
+	#coldfx, #heatfx { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .6s; }
+	#coldfx { box-shadow: inset 0 0 160px 40px #bfe8ffcc; background: radial-gradient(ellipse at center, transparent 55%, #d8f2ff66 100%); }
+	#heatfx { box-shadow: inset 0 0 160px 40px #ff6a1a99; background: radial-gradient(ellipse at center, transparent 55%, #ff9a3a44 100%); }
+	#temp { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; font-weight: 700; padding: 3px 10px 3px 6px; border-radius: 12px; background: var(--ui); }
+	#temp:empty { display: none; }
+	#temp i { width: 12px; height: 12px; border-radius: 50%; }
+	#temp.cold { color: #bfe8ff; } #temp.cold i { background: #6fd0ff; box-shadow: 0 0 8px #6fd0ff; animation: tpulse .8s infinite alternate; }
+	#temp.hot { color: #ffc08a; } #temp.hot i { background: #ff6a1a; box-shadow: 0 0 8px #ff6a1a; animation: tpulse .8s infinite alternate; }
+	#temp.prot i { animation: none; } #temp.prot { opacity: .8; }
+	@keyframes tpulse { to { transform: scale(1.4); } }
+	#buffs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+	.buff { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--c); background: var(--ui); padding: 2px 8px 2px 5px; border-radius: 10px; }
+	.buff i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); }
+	#wdur { position: absolute; left: 6px; right: 6px; top: 4px; height: 4px; background: #0008; border-radius: 2px; display: none; }
+	#wdur i { display: block; height: 100%; border-radius: 2px; }
+	#wslots { position: absolute; bottom: 92px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; }
+	#wslots .ws { position: relative; width: 34px; height: 34px; border-radius: 7px; background: var(--ui); border: 1px solid #fff3; display: grid; place-items: center; font-size: 17px; overflow: hidden; }
+	#wslots .ws.on { border-color: var(--gold); box-shadow: 0 0 10px #f4c95d88; }
+	.wimg { width: 22px; height: 22px; vertical-align: middle; object-fit: contain; filter: drop-shadow(0 1px 2px #000a); }
+	#wslots .ws .wimg { width: 30px; height: 30px; }
+	.wbig { width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 2px 3px #000a); }
+	#wicon .none { font-size: 9px; color: #aaa; text-transform: uppercase; letter-spacing: .5px; }
+	#wslots .ws i { position: absolute; left: 0; bottom: 0; height: 3px; background: #7dff8a; }
+	#wslots .wname { font-size: 12px; color: #eee; text-shadow: 0 1px 3px #000; margin-left: 6px; white-space: nowrap; }
+	#lockon { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border: 3px solid #ff5a4a; border-radius: 6px; transform: rotate(45deg); display: none; pointer-events: none; box-shadow: 0 0 12px #ff5a4a; animation: lockspin 1.6s linear infinite; }
+	@keyframes lockspin { from { transform: rotate(45deg) scale(1); } 50% { transform: rotate(135deg) scale(0.85); } to { transform: rotate(225deg) scale(1); } }
+	#flurry { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .15s; background: radial-gradient(ellipse at center, transparent 40%, #3aa8ff55 100%); box-shadow: inset 0 0 120px #6fd0ffaa; }
+	#flurry.on { opacity: 1; }
+	.ab .cd { position: absolute; left: 0; right: 0; bottom: 0; background: #000b; height: 0%; }
+	.ab.off { filter: grayscale(1) brightness(.6); }
+
+	#mapwrap { position: absolute; right: 18px; top: 18px; width: 190px; text-align: center; }
+	#minimap { width: 190px; height: 190px; border-radius: 50%; border: 3px solid #d9c08a; box-shadow: 0 3px 16px #000a; background: #234; }
+	#zonename { font-size: 13px; color: var(--gold); text-shadow: 0 1px 3px #000; min-height: 16px; }
+	#clock { white-space: nowrap; margin-top: 6px; font-size: 13px; text-shadow: 0 1px 3px #000; }
+	#quest { position: absolute; right: 18px; top: 262px; width: 260px; background: linear-gradient(90deg, transparent, var(--ui) 25%); padding: 10px 14px; border-radius: 8px; text-align: right; font-size: 13px; line-height: 1.6; text-shadow: 0 1px 2px #000; }
+	#quest h4 { margin: 0 0 4px; color: var(--gold); font-size: 13px; letter-spacing: 1px; text-transform: uppercase; }
+	#quest .done { color: #8fd18f; text-decoration: line-through; opacity: .8; }
+
+	#prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); background: var(--ui); padding: 8px 16px; border-radius: 20px; border: 1px solid #fff3; font-size: 15px; }
+	#prompt kbd, .kbd { display: inline-block; background: #f2ecdf; color: #222; border-radius: 4px; padding: 0 7px; font: 700 13px/20px sans-serif; margin-right: 6px; }
+	#crosshair.uh { width: 10px; height: 10px; margin: -5px; background: #5dffb4cc; box-shadow: 0 0 8px #5dffb4; transition: all .12s; }
+	#crosshair.uh.tgt { width: 22px; height: 22px; margin: -11px; background: transparent; border: 2px solid #5dffb4; box-shadow: 0 0 12px #5dffb4, inset 0 0 8px #5dffb488; }
+	#uhhelp { position: absolute; left: 50%; top: calc(50% + 30px); transform: translateX(-50%); font-size: 12px; color: #d9ffef; text-shadow: 0 1px 3px #000; white-space: nowrap; background: #0008; padding: 4px 10px; border-radius: 12px; border: 1px solid #5dffb455; }
+	.ab.on { border-color: #5dffb4; box-shadow: 0 0 16px #5dffb488, 0 3px 12px #0007; background: #12352acc; }
+	#crosshair { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff9; box-shadow: 0 0 4px #000; }
+	#log { position: absolute; left: 20px; bottom: 110px; width: 380px; font-size: 14px; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
+	#log div { margin-top: 4px; transition: opacity 1s; }
+	#banner { position: absolute; left: 0; right: 0; top: 22%; text-align: center; opacity: 0; transition: opacity .6s; }
+	#banner h1 { margin: 0; font-size: 54px; letter-spacing: 4px; color: #fff3d6; text-shadow: 0 3px 0 #6a3d10, 0 0 30px #f90a; font-family: Georgia, serif; }
+	#banner p { margin: 6px 0 0; font-size: 18px; color: var(--gold); text-shadow: 0 2px 4px #000; letter-spacing: 2px; }
+	#banner.show { opacity: 1; }
+	#bossbar { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); width: 520px; text-align: center; }
+	#bossbar b { font-family: Georgia, serif; font-size: 20px; letter-spacing: 3px; color: #ffb3a8; text-shadow: 0 2px 4px #000; }
+	#bossbar .bar { height: 16px; margin-top: 4px; border-color: #f553; } #bossbar .bar i { background: linear-gradient(#ff4433, #7a0d06); }
+	#vignette { position: absolute; inset: 0; box-shadow: inset 0 0 180px 40px rgba(200, 0, 0, .75); opacity: 0; transition: opacity .25s; }
+	#lowhp { position: absolute; inset: 0; box-shadow: inset 0 0 140px 10px rgba(140, 0, 0, .55); opacity: 0; }
+
+	#bars { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+	.ebar { position: absolute; width: 64px; transform: translate(-50%, -100%); text-align: center; font-size: 10px; font-weight: 700; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+	.ebar .f { height: 6px; background: #0009; border: 1px solid #0008; border-radius: 3px; overflow: hidden; margin-top: 2px; }
+	.ebar .f i { display: block; height: 100%; background: linear-gradient(#ff7a5a, #c02a17); }
+	.ebar.aggro span { color: #ffb0a0; }
+	.ftext { position: absolute; left: 0; top: 0; font-weight: 900; font-size: 20px; color: #fff; text-shadow: 0 2px 0 #000, 0 0 6px #000; white-space: nowrap; will-change: transform; }
+	.ftext.crit { color: #ffd23f; font-size: 28px; }
+	.ftext.pdmg { color: #ff5a4a; }
+	.ftext.heal { color: #7dff8a; }
+	.ftext.gold { color: var(--gold); font-size: 16px; }
+	.ftext.xp { color: #d39cff; font-size: 15px; }
+
+	/* ---------- overlays ---------- */
+	.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(10,12,20,.35), rgba(5,6,10,.85)); z-index: 10; }
+	.panel { background: rgba(16, 19, 28, .92); border: 1px solid #d9c08a55; border-radius: 14px; padding: 28px 34px; max-width: 720px; box-shadow: 0 10px 50px #000c; }
+	#title h1 { margin: 0; font: 700 64px/1 Georgia, serif; letter-spacing: 5px; text-align: center; color: #ffe8b8; text-shadow: 0 4px 0 #7a3c12, 0 0 40px #ff8a2a99; }
+	#title h2 { margin: 8px 0 22px; text-align: center; font-weight: 400; letter-spacing: 6px; font-size: 14px; color: #d9c08a; text-transform: uppercase; }
+	.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; font-size: 14px; margin: 18px 0; }
+	.controls div { display: flex; justify-content: space-between; border-bottom: 1px dashed #fff1; padding-bottom: 3px; }
+	.controls span:first-child { color: #d9c08a; font-weight: 700; }
+	.btns { display: flex; gap: 12px; justify-content: center; margin-top: 18px; }
+	button { pointer-events: auto; cursor: pointer; font: 700 16px 'Trebuchet MS', sans-serif; padding: 12px 26px; border-radius: 8px; border: 1px solid #ffd58a; background: linear-gradient(#c8741f, #8a420e); color: #fff6e0; text-shadow: 0 1px 2px #0008; box-shadow: 0 3px 0 #4d2307; }
+	button:hover { filter: brightness(1.15); } button:disabled { opacity: .45; cursor: default; filter: none; }
+	button.alt { background: linear-gradient(#3b4658, #252d3a); border-color: #8aa0c0; box-shadow: 0 3px 0 #11151c; }
+	#loadbar { height: 8px; background: #0008; border-radius: 4px; overflow: hidden; margin-top: 18px; }
+	#loadbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #f4c95d, #ff7a2a); transition: width .2s; }
+	#loadtxt { text-align: center; font-size: 12px; color: #aaa; margin-top: 6px; }
+	.credits { font-size: 11px; color: #8a8f9a; text-align: center; margin-top: 16px; line-height: 1.5; }
+	#dialog { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); width: 560px; z-index: 9; }
+	#dialog h3 { margin: 0 0 8px; color: var(--gold); font-family: Georgia, serif; font-size: 22px; }
+	#dialog p { margin: 0 0 14px; line-height: 1.5; font-size: 15px; }
+	#dialog .opts { display: flex; flex-direction: column; gap: 8px; }
+	#dialog .opts button { text-align: left; font-size: 14px; padding: 9px 14px; }
+	#bigmap { position: fixed; inset: 0; display: grid; place-items: center; background: #000a; z-index: 8; }
+	#bigmap canvas { width: min(86vh, 86vw); height: min(86vh, 86vw); border: 4px solid #d9c08a; border-radius: 10px; box-shadow: 0 10px 50px #000; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
+</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="bars"></div>
+<div id="hud" class="hidden">
+	<div id="vignette"></div><div id="lowhp"></div><div id="coldfx"></div><div id="heatfx"></div>
+	<div id="stats">
+		<div class="row"><div id="lvl">1</div>
+			<div class="bars">
+				<div class="bar" id="hpbar"><i></i><b>100 / 100</b></div>
+				<div class="bar" id="xpbar"><i></i></div>
+			</div>
+		</div>
+		<div id="purse"><span>🪙 <b id="gold">0</b></span><span>🧪 <b id="potions">0</b></span><span>✨ <b id="shrinecount">0</b>/3</span></div>
+		<div id="temp"></div><div id="buffs"></div>
+	</div>
+	<div id="mapwrap"><canvas id="minimap" width="190" height="190"></canvas><div id="clock">Day 1 · 08:00</div><div id="zonename"></div></div>
+	<div id="quest"></div>
+	<div id="lockon"></div>
+	<div id="flurry"></div>
+	<div id="equip"><div id="eq-uh" title="Ultrahand (F)">✋</div><div id="eq-w"></div></div>
+	<div id="stwheel"><svg viewBox="0 0 44 44"><circle class="bg" cx="22" cy="22" r="17"/><circle class="fg" cx="22" cy="22" r="17"/></svg></div>
+	<div id="quick" class="hidden"><div class="qtitle"></div><div class="qrow"></div><div class="qname"></div><div class="qhelp"></div></div>
+	<div id="crosshair"></div>
+	<div id="uhhelp" class="hidden"></div>
+	<div id="prompt" class="hidden"></div>
+	<div id="log"></div>
+	<div id="banner"><h1></h1><p></p></div>
+	<div id="bossbar" class="hidden"><b>WARLORD VEX</b><div class="bar"><i></i></div></div>
+</div>
+<div id="inv" class="hidden">
+	<div class="tabs"></div>
+	<div class="inv-left"><div class="grid"></div></div>
+	<div class="inv-right"><div class="detail"></div></div>
+	<div class="inv-stats"></div>
+	<div class="inv-help"><span class="kbd">Q</span><span class="kbd">E</span> tabs · <span class="kbd">WASD</span> select · <span class="kbd">Enter</span> use / equip · <span class="kbd">X</span> drop · <span class="kbd">Tab</span> close</div>
+</div>
+<div id="dialog" class="panel hidden"><h3></h3><p></p><div class="opts"></div></div>
+<div id="bigmap" class="hidden"><canvas width="900" height="900"></canvas></div>
+
+<div id="title" class="overlay">
+	<div class="panel">
+		<h1>EMBERFALL ISLE</h1>
+		<h2>A free-roam three.js brawler</h2>
+		<p style="text-align:center;margin:0;color:#cfc6b4;line-height:1.5">Bandits led by <b style="color:#ff9b8a">Warlord Vex</b> have overrun the isle from their camps and the Iron Fortress.<br>Free the villages, tame a horse, wake the ancient shrines and bring the Warlord down.</p>
+		<div class="controls">
+			<div><span>WASD</span><span>Move</span></div><div><span>Mouse</span><span>Look</span></div>
+			<div><span>Left click</span><span>Weapon combo</span></div><div><span>Q</span><span>Dash · perfect dodge</span></div>
+			<div><span>Space</span><span>Jump · climb-leap · glide (mid-air)</span></div><div><span>Shift</span><span>Sprint</span></div>
+			<div><span>E</span><span>Talk · loot · ride horse</span></div><div><span>R</span><span>Drink potion</span></div>
+			<div><span>Hold C</span><span>Quick-select weapon (tap: next)</span></div><div><span>Hold Z</span><span>Quick-select food</span></div><div><span>Tab / B / I</span><span>Inventory · armor · food</span></div><div><span>X</span><span>Drop weapon</span></div><div><span>T / MMB</span><span>Lock on</span></div>
+			<div><span>F</span><span>Ultrahand · lift, turn, glue (E) &amp; throw</span></div><div><span>Hold LMB</span><span>Charge a spin attack</span></div><div><span>Space + lock-on</span><span>Side hop / backflip</span></div><div><span>M</span><span>World map</span></div><div><span>G</span><span>Dance!</span></div>
+		</div>
+		<div id="loadbar"><i></i></div><div id="loadtxt">Loading models from the three.js examples…</div>
+		<div class="btns"><button id="btn-continue" class="hidden">Continue</button><button id="btn-new" disabled>New Game</button></div>
+		<div class="credits">Characters &amp; creatures: RobotExpressive (Tomás Laulhé, CC0), Soldier &amp; X Bot (Mixamo), Horse, Flamingo, Parrot &amp; Stork (mirada, ro.me), tunic velvet from SheenChair (Wayfair, CC BY 4.0) — all from threejs.org/examples.<br>Engine: three.js (MIT) · Physics: cannon-es (MIT) · Terrain: ImprovedNoise · Sky &amp; Water shaders from three.js addons.</div>
+	</div>
+</div>
+<div id="pause" class="overlay hidden">
+	<div class="panel" style="text-align:center">
+		<h1 style="margin:0 0 10px;font-family:Georgia,serif;letter-spacing:4px">PAUSED</h1>
+		<p style="color:#bbb;margin:0">Click Resume to recapture the mouse.</p>
+		<div class="btns"><button id="btn-resume">Resume</button><button id="btn-save" class="alt">Save</button></div>
+	</div>
+</div>
+<div id="dead" class="overlay hidden" style="background:radial-gradient(ellipse at center, rgba(60,0,0,.3), rgba(20,0,0,.8))">
+	<div style="text-align:center"><h1 style="font:700 70px Georgia,serif;letter-spacing:6px;color:#ff7a6a;margin:0;text-shadow:0 4px 20px #000">DEFEATED</h1><p style="color:#ddd">You will wake at the last village well you drank from…</p></div>
+</div>
+<script type="module" src="./js/game.js"></script>
+</body>
+</html>
