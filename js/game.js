@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeSky } from './sky.js';
 import { Water } from 'three/addons/objects/Water.js';
 import {
-	buildWorld, getHeight, resolveCollision, updateWorld, inZone, slopeY, rng, smoothstep,
+	buildWorld, getHeight, resolveCollision, updateWorld, inZone, slopeY, rng, smoothstep, HOUSES,
 	VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, TOWERS, CAVES, fires, MATS, WORLD_SIZE, HALF, BIOMES, biomeWeights, biomeAt, setNightGlow,
 	PLATEAU, PLATEAU_BITS, inPlateau, cragTop, WARDEN, TERRAIN,
 } from './world.js';
@@ -52,6 +52,8 @@ const sun = new THREE.DirectionalLight(0xfff1d6, 3.0);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 400 });
+const ROOF_HIDDEN_LAYER = 6;
+sun.shadow.camera.layers.enable(ROOF_HIDDEN_LAYER); // a hidden roof (hero indoors) still shades the room
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
 scene.add(sun, sun.target);
 const fireLights = [];
@@ -3975,6 +3977,7 @@ function updateDay(dt) {
 	if (sunDir.y > -0.03) { lightDir.copy(sunDir); sun.intensity = 3.2 * smoothstep(-0.03, 0.25, sunDir.y); sun.color.copy(SUN_LOW).lerp(SUN_DAY, smoothstep(0.05, 0.4, sunDir.y)); }
 	else { lightDir.set(-sunDir.x, -sunDir.y, -sunDir.z); lightDir.y = Math.max(0.35, lightDir.y); lightDir.normalize(); sun.intensity = 0.55 * smoothstep(0.0, 0.15, -sunDir.y); sun.color.copy(MOON); }
 	hemi.intensity = 0.35 + 0.85 * dayF;
+	indoorK += ((indoor ? 1 : 0) - indoorK) * Math.min(1, dt * 15); hemi.intensity *= 1 + 0.7 * indoorK; // indoors: softer, brighter fill
 	hemi.color.copy(HEMI_NIGHT).lerp(HEMI_DAY, dayF);
 	const dusk = Math.max(0, 1 - Math.abs(sunDir.y) * 5) * (sunDir.y > -0.15 ? 1 : 0);
 	updateBiomeEnv(dt * 5);
@@ -4414,6 +4417,29 @@ function updateUltrahand(dt) {
 // ============================================================== camera
 const CAM_DIST = 3.5; // the camera stays at its closest zoom; the wheel no longer zooms
 const cam = { yaw: Math.PI, pitch: 0.3, dist: CAM_DIST, target: new THREE.Vector3() };
+// ---- indoors: while the hero is inside a house, its roof is hidden from the camera (it still casts shade) and the
+// camera is kept inside the walls, so you can see the room.
+let indoor = null, indoorK = 0;
+function houseAt(x, z, m = 0) {
+	for (const h of HOUSES) {
+		const dx = x - h.x, dz = z - h.z; if (dx * dx + dz * dz > (h.hw + h.hd) ** 2) continue;
+		const c = Math.cos(h.rot), s = Math.sin(h.rot), lx = dx * c - dz * s, lz = dx * s + dz * c;
+		if (Math.abs(lx) < h.hw - m && Math.abs(lz) < h.hd - m) return h;
+	}
+	return null;
+}
+function indoorCamera(pos) {
+	const h = running && !P.cave ? houseAt(P.pos.x, P.pos.z, 0.15) : null;
+	if (h !== indoor) {
+		if (indoor) indoor.roof.forEach(m => m.layers.set(0));
+		if (h) h.roof.forEach(m => m.layers.set(ROOF_HIDDEN_LAYER));
+		indoor = h;
+	}
+	if (!h) return;
+	const c = Math.cos(h.rot), s = Math.sin(h.rot), dx = pos.x - h.x, dz = pos.z - h.z;
+	const lx = THREE.MathUtils.clamp(dx * c - dz * s, -(h.hw - 0.45), h.hw - 0.45), lz = THREE.MathUtils.clamp(dx * s + dz * c, -(h.hd - 0.45), h.hd - 0.45);
+	pos.x = h.x + lx * c + lz * s; pos.z = h.z - lx * s + lz * c;
+}
 function updateCamera(dt) {
 	if (!running) {
 		const t = performance.now() * 0.00004;
@@ -4439,6 +4465,7 @@ function updateCamera(dt) {
 	const pos = _v2.set(Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp).multiplyScalar(d).add(cam.target);
 	const gh = Math.max(getHeight(pos.x, pos.z), 0) + 0.6;
 	if (pos.y < gh) pos.y = gh;
+	indoorCamera(pos);
 	if (P.cave) {
 		const c = P.cave;
 		for (let k = 0; k < 12; k++) {
@@ -4823,4 +4850,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { HOUSES, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };

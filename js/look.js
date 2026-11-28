@@ -108,16 +108,27 @@ export function makeGrass(scene, T, texAvg) {
 	cTex.minFilter = cTex.magFilter = THREE.LinearFilter; cTex.needsUpdate = true;
 	const kTex = new THREE.DataTexture(T.grass, T.S1, T.S1, THREE.RGBAFormat); // density, autumn, frost, fen
 	kTex.minFilter = kTex.magFilter = THREE.LinearFilter; kTex.needsUpdate = true;
+	// no grass on house floors: a fine mask (~0.7 m texels) of every house footprint
+	const NG = 2048, ngData = new Uint8Array(NG * NG), tx = (T.HALF * 2) / NG;
+	for (const h of T.houses || []) {
+		const c = Math.cos(h.rot), s = Math.sin(h.rot), R = Math.hypot(h.hw, h.hd) + 1;
+		for (let j = Math.floor((h.z - R + T.HALF) / tx); j <= (h.z + R + T.HALF) / tx; j++) for (let i = Math.floor((h.x - R + T.HALF) / tx); i <= (h.x + R + T.HALF) / tx; i++) {
+			if (i < 0 || j < 0 || i >= NG || j >= NG) continue;
+			const dx = (i + 0.5) * tx - T.HALF - h.x, dz = (j + 0.5) * tx - T.HALF - h.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
+			if (Math.abs(lx) < h.hw + 0.2 && Math.abs(lz) < h.hd + 0.2) ngData[j * NG + i] = 255;
+		}
+	}
+	const ngTex = new THREE.DataTexture(ngData, NG, NG, THREE.RedFormat); ngTex.minFilter = ngTex.magFilter = THREE.LinearFilter; ngTex.needsUpdate = true;
 
 	const U = {
-		uHeight: { value: hTex }, uCol: { value: cTex }, uKind: { value: kTex }, uCenter: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector3(0, -999, 0) },
+		uHeight: { value: hTex }, uCol: { value: cTex }, uKind: { value: kTex }, uNoGrass: { value: ngTex }, uCenter: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector3(0, -999, 0) },
 		uTime: { value: 0 }, uTexAvg: { value: texAvg }, uWorld: { value: new THREE.Vector3(T.HALF, T.CELL, T.SEG) },
 	};
 	const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
 	mat.defines = { MATTE: 1 };
 	mat.onBeforeCompile = (sh) => {
 		Object.assign(sh.uniforms, U);
-		sh.vertexShader = `uniform sampler2D uHeight; uniform sampler2D uCol; uniform sampler2D uKind; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uTexAvg; uniform vec3 uWorld;
+		sh.vertexShader = `uniform sampler2D uHeight; uniform sampler2D uCol; uniform sampler2D uKind; uniform sampler2D uNoGrass; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uTexAvg; uniform vec3 uWorld;
 attribute vec2 aOff; attribute vec4 aRnd; varying vec3 vGrass;
 ${SURF ? NOISE_GLSL : ''}
 float hAt( vec2 p ) {
@@ -138,7 +149,7 @@ float hAt( vec2 p ) {
 	vec4 gk = texture2D( uKind, uv ); // r density, g autumn, b frost, a fen
 	float meadowW = max( 0.0, 1.0 - gk.g - gk.b - gk.a );
 	float r5 = fract( aRnd.x * 13.7 + aRnd.y * 7.1 ), r6 = fract( aRnd.z * 9.3 + aRnd.w * 5.7 );
-	float dens = gk.r * ( 1.0 - smoothstep( RAD * 0.7, RAD, dist ) ) * smoothstep( 0.4, 1.0, h ) * inside;
+	float dens = gk.r * ( 1.0 - smoothstep( RAD * 0.7, RAD, dist ) ) * smoothstep( 0.4, 1.0, h ) * inside * ( 1.0 - texture2D( uNoGrass, uv ).r );
 	float patchN = sin( w.x * 0.11 + sin( w.y * 0.07 ) * 2.0 ) * sin( w.y * 0.13 + sin( w.x * 0.05 ) * 2.0 ); // -1..1, soft blobs ~25 m across
 	dens *= mix( 1.0, smoothstep( 0.05, 0.5, patchN ) * 1.6, gk.b ); // tundra tufts grow in clumps
 	float grow = smoothstep( 0.0, 0.15, dens - r6 * 0.97 );
@@ -323,6 +334,128 @@ export function terrainLook(mat) {
 			rockC *= 0.88 + pFbm( vSurfP * 0.8 ) * 0.24;
 			diffuseColor.rgb = mix( diffuseColor.rgb, rockC, cliff );
 		}
+	}`);
+	});
+}
+
+// ---- leaf cards: small cut-out clusters of leaves scattered over a crown's surface, so tree and bush outlines are
+// ragged and leafy instead of smooth balls. Each card takes the crown's colour and normal where it sits, so it is lit
+// like the crown under it. kind 'leaf' = broadleaf clusters, 'needle' = pine needle sprays. ?nocards turns them off.
+export const CARDS = SURF && !new URLSearchParams(location.search).has('nocards');
+const cardTex = {};
+function leafTexture(kind) {
+	if (cardTex[kind]) return cardTex[kind];
+	const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S;
+	const g = cv.getContext('2d'); let sd = kind === 'leaf' ? 7 : 11; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+	if (kind === 'leaf') {
+		// 9 leaves fanned round the middle; each a pointed oval, lighter toward the tip, with a dark midrib
+		for (let i = 0; i < 9; i++) {
+			const a = i / 9 * Math.PI * 2 + r() * 0.5, d = 14 + r() * 16, L = 26 + r() * 12, W = L * 0.42;
+			g.save(); g.translate(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d); g.rotate(a + Math.PI / 2 + (r() - 0.5) * 0.6);
+			const gr = g.createLinearGradient(0, L / 2, 0, -L / 2); const k = 228 + r() * 27;
+			gr.addColorStop(0, `rgb(${k * 0.86},${k * 0.86},${k * 0.86})`); gr.addColorStop(1, `rgb(${k},${k},${k})`);
+			g.fillStyle = gr; g.beginPath(); g.moveTo(0, L / 2); g.quadraticCurveTo(W, 0, 0, -L / 2); g.quadraticCurveTo(-W, 0, 0, L / 2); g.fill();
+			g.strokeStyle = 'rgba(150,150,150,0.5)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, L / 2); g.lineTo(0, -L / 2 + 3); g.stroke();
+			g.restore();
+		}
+	} else {
+		// a fan of needles from the bottom centre
+		for (let i = 0; i < 46; i++) {
+			const a = -Math.PI / 2 + (r() - 0.5) * 2.4, L = 34 + r() * 48, k = 215 + r() * 40;
+			g.strokeStyle = `rgb(${k},${k},${k})`; g.lineWidth = 2.2 + r() * 1.6; g.lineCap = 'round';
+			const x0 = S / 2 + (r() - 0.5) * 18, y0 = S - 12 - r() * 26;
+			g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + Math.cos(a) * L, y0 + Math.sin(a) * L); g.stroke();
+		}
+	}
+	const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+	return (cardTex[kind] = t);
+}
+// geo: the plant's merged, non-indexed geometry (vertex colours + normals). Cards land on leafy triangles only
+// (green, or bright like autumn leaves and snow), area-weighted.
+export function leafCards(geo, { n = 40, size = 1.0, kind = 'leaf', seed = 1 } = {}) {
+	if (!CARDS) return null;
+	const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color, I = geo.index;
+	const tri = (k, j) => I ? I.getX(k * 3 + j) : k * 3 + j;
+	const T = (I ? I.count : P.count) / 3, areas = [], ids = []; let tot = 0;
+	const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), lin = (v) => v; // colours are linear already
+	for (let k = 0; k < T; k++) {
+		const v = tri(k, 0), cr = C.getX(v), cg = C.getY(v);
+		if (!(cg >= cr || cr > 0.13)) continue; // bark: skip
+		a.fromBufferAttribute(P, tri(k, 0)); b.fromBufferAttribute(P, tri(k, 1)); c.fromBufferAttribute(P, tri(k, 2));
+		const ar = b.clone().sub(a).cross(c.clone().sub(a)).length() / 2; if (ar < 1e-4) continue;
+		tot += ar; areas.push(tot); ids.push(k);
+	}
+	if (!ids.length) return null;
+	let sd = seed * 9301 + 49297; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+	const pos = [], nor = [], col = [], uv = [], idx = [];
+	const p = new THREE.Vector3(), nn = new THREE.Vector3(), t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), rnd = new THREE.Vector3();
+	for (let i = 0; i < n; i++) {
+		const x = r() * tot; let lo = 0, hi = areas.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (areas[m] < x) lo = m + 1; else hi = m; }
+		const k = ids[lo]; let u = r(), w = r(); if (u + w > 1) { u = 1 - u; w = 1 - w; }
+		const i0 = tri(k, 0), i1 = tri(k, 1), i2 = tri(k, 2);
+		a.fromBufferAttribute(P, i0); b.fromBufferAttribute(P, i1); c.fromBufferAttribute(P, i2);
+		p.copy(a).multiplyScalar(1 - u - w).addScaledVector(b, u).addScaledVector(c, w);
+		nn.fromBufferAttribute(N, i0).multiplyScalar(1 - u - w).add(t1.fromBufferAttribute(N, i1).multiplyScalar(u)).add(t2.fromBufferAttribute(N, i2).multiplyScalar(w)).normalize();
+		const cr = C.getX(i0), cg = C.getY(i0), cb = C.getZ(i0);
+		// card plane: faces mostly outward, tilted at random; needles hang their fan outward and down a little
+		rnd.set(r() - 0.5, r() - 0.5, r() - 0.5);
+		const face = nn.clone().addScaledVector(rnd, 1.1).normalize();
+		t1.crossVectors(face, Math.abs(face.y) > 0.9 ? t2.set(1, 0, 0) : up).normalize(); t2.crossVectors(face, t1).normalize();
+		if (kind === 'needle') { t2.copy(nn).multiplyScalar(-1).addScaledVector(up, 0.5).normalize().negate(); t1.crossVectors(t2, face).normalize(); }
+		const s = size * (0.75 + r() * 0.5), ctr = p.clone().addScaledVector(nn, (kind === 'needle' ? 0.22 : 0.3) * size);
+		const base = pos.length / 3, cardTone = 0.8 + r() * 0.42, cardN = nn.clone().multiplyScalar(0.55).addScaledVector(face, 0.45).normalize();
+		for (const [du, dv] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {
+			const q = ctr.clone().addScaledVector(t1, du * s).addScaledVector(t2, dv * s);
+			pos.push(q.x, q.y, q.z);
+			// lit like the crown: the crown normal, bent a little toward this corner so a card isn't one flat tone
+			const qn = cardN.clone().addScaledVector(t1, du * 0.5).addScaledVector(t2, dv * 0.5).normalize(); nor.push(qn.x, qn.y, qn.z);
+			const tone = cardTone * (0.94 + r() * 0.12); col.push(cr * tone, cg * tone, cb * tone); uv.push(du + 0.5, dv + 0.5);
+		}
+		idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+	}
+	const g = new THREE.BufferGeometry();
+	g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+	g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+	g.userData.cardKind = kind;
+	return g;
+}
+const cardMats = {};
+// wrap: the plant's own vertex patch (wind sway), applied first so the cards move with the crown
+export function leafCardMaterial(kind, wrap = (m) => m) {
+	if (cardMats[kind]) return cardMats[kind];
+	const m = wrap(new THREE.MeshStandardMaterial({ map: leafTexture(kind), vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, metalness: 0 }));
+	m.defines = { ...(m.defines || {}), MATTE: 1 };
+	// both faces lit as the outward side (the card normal comes from the crown), so back-facing cards don't go dark
+	chain(m, 'card', (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')); });
+	return (cardMats[kind] = m);
+}
+
+// ---- building surfaces: 'plaster' walls (soft mottling, damp shading low down), 'tile' roofs (overlapping rows of
+// tiles, staggered, each its own tone), 'wood' (grain and darker knots).
+export function surfaceLook(mat, kind) {
+	if (!SURF) return mat;
+	const body = {
+		plaster: `
+		float m = pFbm( vSurfP * 0.9 ), f = pNoise( vSurfP * 6.0 );
+		diffuseColor.rgb *= ( 0.86 + m * 0.22 ) * ( 0.96 + f * 0.08 );`,
+		tile: `
+		vec3 up = vec3( 0.0, 1.0, 0.0 ), along = cross( sn, up ); along = length( along ) < 0.1 ? vec3( 1.0, 0.0, 0.0 ) : normalize( along );
+		float row = vSurfP.y * 3.2, rid = floor( row ), rf = fract( row );
+		float col = dot( vSurfP, along ) * 2.4 + rid * 0.5, cid = floor( col ), cf = fract( col );
+		float tone = pHash( vec3( rid, cid, 5.0 ) );
+		diffuseColor.rgb *= ( 0.8 + tone * 0.28 ) * mix( 0.68, 1.05, smoothstep( 0.0, 0.35, rf ) ) * ( 1.0 - smoothstep( 0.08, 0.0, min( cf, 1.0 - cf ) ) * 0.3 );
+		diffuseColor.rgb *= 0.92 + pNoise( vSurfP * 3.0 ) * 0.16;`,
+		wood: `
+		float gr = pNoise( vec3( vSurfP.x * 9.0, vSurfP.y * 1.2 + vSurfP.x * 0.3, vSurfP.z * 9.0 ) ), gr2 = pNoise( vec3( vSurfP.x * 22.0, vSurfP.y * 2.5, vSurfP.z * 22.0 ) );
+		float knot = smoothstep( 0.78, 0.9, pNoise( vSurfP * 2.6 + 4.0 ) );
+		diffuseColor.rgb *= ( 0.8 + gr * 0.3 ) * ( 0.94 + gr2 * 0.12 ) * ( 1.0 - knot * 0.35 );`,
+	}[kind];
+	return chain(mat, 'surf-' + kind, (sh) => {
+		addWPos(sh);
+		sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+	{
+		vec3 sn = normalize( cross( dFdx( vSurfP ), dFdy( vSurfP ) ) ); if ( dot( sn, cameraPosition - vSurfP ) < 0.0 ) sn = - sn;
+		${body}
 	}`);
 	});
 }

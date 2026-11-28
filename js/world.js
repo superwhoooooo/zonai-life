@@ -1,7 +1,7 @@
 // World generation: terrain (ImprovedNoise, as in threejs.org webgl_geometry_terrain),
 // villages, bandit camps, the Iron Fortress, shrines, chests, forests and collisions.
 import * as THREE from 'three';
-import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook } from './look.js';
+import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook, leafCards, leafCardMaterial, surfaceLook } from './look.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -274,6 +274,7 @@ export const MATS = {
 	hay: std(0xd6b55a),
 };
 rockLook(MATS.stone); rockLook(MATS.darkStone);
+MATS.walls.forEach(m => surfaceLook(m, 'plaster')); MATS.roofs.forEach(m => surfaceLook(m, 'tile')); surfaceLook(MATS.wood, 'wood'); surfaceLook(MATS.darkWood, 'wood');
 function box(w, h, d, m) { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.castShadow = o.receiveShadow = true; return o; }
 function cyl(rt, rb, h, m, seg = 8) { const o = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); o.castShadow = o.receiveShadow = true; return o; }
 
@@ -298,21 +299,117 @@ function gableRoof(w, d, rh, m) {
 	const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o;
 }
 
-function makeHouse(R, w, d, h) {
-	const g = new THREE.Group();
-	const wall = MATS.walls[Math.floor(R() * MATS.walls.length)], roof = MATS.roofs[Math.floor(R() * MATS.roofs.length)];
-	const base = box(w + 0.4, 1.2, d + 0.4, MATS.stone); base.position.y = -0.2; g.add(base);
-	const body = box(w, h, d, wall); body.position.y = h / 2 + 0.3; g.add(body);
-	// timber frame
-	for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const b = box(0.25, h, 0.25, MATS.darkWood); b.position.set(sx * w / 2, h / 2 + 0.3, sz * d / 2); g.add(b); }
-	const beam = box(w + 0.1, 0.22, d + 0.1, MATS.darkWood); beam.position.y = h + 0.3; g.add(beam);
-	const r = gableRoof(w + 1, d + 1, w * 0.45, roof); r.position.y = h + 0.35; g.add(r);
-	const door = box(1.2, 2.0, 0.15, MATS.darkWood); door.position.set(0, 1.3, d / 2 + 0.05); g.add(door);
-	for (const sx of [-1, 1]) {
-		const win = box(0.9, 0.8, 0.12, MATS.window); win.position.set(sx * w * 0.3, h * 0.62 + 0.3, d / 2 + 0.05); g.add(win);
-		const win2 = box(0.12, 0.8, 0.9, MATS.window); win2.position.set(sx * (w / 2 + 0.05), h * 0.62 + 0.3, 0); g.add(win2);
+// Houses are hollow and enterable: a stone base course with plaster above, a timber frame, a thick overhanging tiled
+// roof, an open doorway at +z, and a furnished room (bed, table, stools, shelf, rug, a hearth under the chimney).
+// The roof meshes are listed in userData.roof so the game can hide them from the camera while the hero is inside.
+// userData.addColliders(x, z, rot) adds one collision box per wall piece (and the bigger furniture), leaving the door open.
+export const HOUSES = [];
+// merge a static group's meshes into one mesh per material (meshes in `apart` merge separately), so a house is a
+// dozen draw calls instead of ~75. Returns the merged meshes made from `apart`.
+function mergeByMaterial(g, apart) {
+	g.updateMatrixWorld(true);
+	const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), groups = new Map(), apartSet = new Set(apart), m4 = new THREE.Matrix4();
+	g.traverse(o => {
+		if (!o.isMesh) return;
+		const key = o.material.uuid + (apartSet.has(o) ? ':roof' : '');
+		let geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+		for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+		if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+		geo.applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld));
+		(groups.get(key) || groups.set(key, { mat: o.material, roof: apartSet.has(o), geos: [] }).get(key)).geos.push(geo);
+	});
+	while (g.children.length) g.remove(g.children[0]);
+	const roof = [];
+	for (const { mat, roof: isRoof, geos } of groups.values()) {
+		const m = new THREE.Mesh(mergeGeometries(geos), mat); m.castShadow = m.receiveShadow = true; g.add(m);
+		if (isRoof) roof.push(m);
 	}
-	const ch = box(0.7, 2, 0.7, MATS.stone); ch.position.set(w * 0.25, h + w * 0.3, -d * 0.2); g.add(ch);
+	return { roof };
+}
+const HOUSE_MATS = { pillow: std(0xf0e8d6), blanket: [0x9a3b30, 0x3c6a8c, 0x6f7a3a, 0x8a6a2e].map(c => std(c)), rug: [0x8f3e2f, 0x4a5f7a, 0x7a5a30].map(c => std(c)), pot: [0xb86a3c, 0x8a5a3a, 0x6f7f8a].map(c => std(c)) };
+function makeHouse(R, w, d, h) {
+	const g = new THREE.Group(), T = 0.26, DW = 1.5, DH = 2.35, SC = 0.95; // wall thickness, door width/height, stone course height
+	const wall = MATS.walls[Math.floor(R() * MATS.walls.length)], roofM = MATS.roofs[Math.floor(R() * MATS.roofs.length)];
+	const add = (o, x, y, z) => { o.position.set(x, y, z); g.add(o); return o; };
+	// a wall run from (x0,z0) to (x1,z1), from y0 to y1: stone below SC, plaster above
+	const run = (x0, z0, x1, z1, y0, y1) => {
+		const len = Math.hypot(x1 - x0, z1 - z0), alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+		const piece = (ya, yb, m) => { if (yb - ya < 0.01) return; add(alongX ? box(len, yb - ya, T, m) : box(T, yb - ya, len, m), cx, (ya + yb) / 2, cz); };
+		piece(y0, Math.min(y1, SC), MATS.stone); piece(Math.max(y0, SC), y1, wall);
+	};
+	const hx = w / 2 - T / 2, hz = d / 2 - T / 2;
+	add(box(w - 0.1, 0.1, d - 0.1, MATS.wood), 0, -0.01, 0);                     // plank floor
+	run(-w / 2, -hz, w / 2, -hz, 0, h);                                           // back
+	run(-hx, -d / 2 + T, -hx, d / 2 - T, 0, h); run(hx, -d / 2 + T, hx, d / 2 - T, 0, h); // sides
+	run(-w / 2, hz, -DW / 2, hz, 0, h); run(DW / 2, hz, w / 2, hz, 0, h);         // front, either side of the door
+	add(box(DW, h - DH, T, wall), 0, (DH + h) / 2, hz);                           // over the door
+	// timber: corner posts, a belt at the top of the stone course, a top plate, braces on the sides, a door frame
+	for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(box(0.32, h + 0.1, 0.32, MATS.darkWood), sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02));
+	for (const sz of [-1, 1]) add(box(w + 0.1, 0.22, 0.32, MATS.darkWood), 0, h, sz * (d / 2 - 0.02));
+	for (const sx of [-1, 1]) {
+		add(box(0.32, 0.22, d + 0.1, MATS.darkWood), sx * (w / 2 - 0.02), h, 0);
+		add(box(0.3, 0.16, d - 0.2, MATS.darkWood), sx * (w / 2 + 0.03), SC, 0);
+		for (const k of [-1, 1]) { const br = add(box(0.16, Math.hypot(h - SC, d / 2 - 0.4) , 0.16, MATS.darkWood), sx * (w / 2 + 0.06), (SC + h) / 2, k * d / 4); br.rotation.x = k * Math.atan2(d / 2 - 0.4, h - SC); }
+	}
+	add(box(w + 0.1, 0.16, 0.3, MATS.darkWood), 0, SC, -(d / 2 + 0.03));
+	for (const sx of [-1, 1]) add(box(0.2, DH, T + 0.12, MATS.darkWood), sx * (DW / 2 + 0.1), DH / 2, hz);
+	add(box(DW + 0.6, 0.24, T + 0.14, MATS.darkWood), 0, DH + 0.1, hz);
+	const door = new THREE.Group(); door.position.set(-DW / 2, 0, hz - 0.1); door.rotation.y = 1.75; g.add(door); // swung open, inward
+	const leaf = box(DW - 0.05, DH - 0.05, 0.1, MATS.wood); leaf.position.set(DW / 2, DH / 2, 0); door.add(leaf);
+	// windows: shutters and a glowing pane on each side wall, seen from inside and out
+	for (const sx of [-1, 1]) {
+		add(box(T + 0.1, 0.85, 1.0, MATS.window), sx * hx, SC + (h - SC) * 0.55, 0);
+		add(box(T + 0.16, 0.12, 1.25, MATS.darkWood), sx * hx, SC + (h - SC) * 0.55 - 0.5, 0);
+		for (const k of [-1, 1]) add(box(0.08, 0.95, 0.42, MATS.darkWood), sx * (w / 2 + 0.06), SC + (h - SC) * 0.55, k * 0.75);
+	}
+	// roof: two thick tiled slabs with overhangs, gable ends in plaster, a ridge beam, a chimney
+	const roof = [], rise = w * 0.42, o = 0.6, a = Math.atan2(rise, w / 2), L = (w / 2 + o) / Math.cos(a) + 0.15, RT = 0.2;
+	for (const sx of [-1, 1]) {
+		const slab = box(L, RT, d + 1.1, roofM);
+		slab.position.set(sx * ((w / 2 + o) / 2 - 0.05), h + rise - (w / 2 + o) / 2 * Math.tan(a) + RT * 0.6, 0); slab.rotation.z = -sx * a; g.add(slab); roof.push(slab);
+	}
+	roof.push(add(box(0.3, 0.3, d + 1.2, MATS.darkWood), 0, h + rise + 0.18, 0));
+	for (const sz of [-1, 1]) {
+		const gab = gableRoof(w, d, rise, wall); gab.geometry.dispose(); // a thin plaster triangle in each gable end
+		const sh = new THREE.Shape(); sh.moveTo(-w / 2, 0); sh.lineTo(w / 2, 0); sh.lineTo(0, rise); sh.closePath();
+		gab.geometry = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }).translate(0, 0, -T / 2);
+		add(gab, 0, h + 0.1, sz * hz); roof.push(gab);
+		roof.push(add(box(0.18, rise * 0.9, 0.2, MATS.darkWood), 0, h + rise * 0.45, sz * (d / 2 + 0.02)));
+	}
+	const chx = w * 0.25, chz = -d / 2 + T + 0.45;
+	roof.push(add(box(0.8, rise + 1.6, 0.8, MATS.stone), chx, h + (rise + 1.6) / 2 - 0.2, chz));
+	// furniture
+	const bed = new THREE.Group(); bed.position.set(-w / 2 + T + 0.7, 0, -d / 2 + T + 1.15); g.add(bed);
+	const bx = (o3, x, y, z) => { o3.position.set(x, y, z); bed.add(o3); };
+	bx(box(1.2, 0.35, 2.1, MATS.wood), 0, 0.2, 0); bx(box(1.25, 0.8, 0.12, MATS.darkWood), 0, 0.4, -1.05);
+	bx(box(1.08, 0.16, 1.55, HOUSE_MATS.blanket[Math.floor(R() * 4)]), 0, 0.44, 0.22); bx(box(0.8, 0.14, 0.42, HOUSE_MATS.pillow), 0, 0.44, -0.75);
+	const tb = new THREE.Group(); tb.position.set(w * 0.12, 0, d * 0.08); g.add(tb);
+	const tab = box(1.3, 0.08, 0.85, MATS.wood); tab.position.y = 0.8; tb.add(tab);
+	for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const l = box(0.08, 0.78, 0.08, MATS.darkWood); l.position.set(sx * 0.55, 0.39, sz * 0.33); tb.add(l); }
+	for (const sx of [-1, 1]) { const st = cyl(0.22, 0.2, 0.48, MATS.wood, 8); st.position.set(sx * 0.95, 0.24, 0); tb.add(st); }
+	const jug = cyl(0.09, 0.12, 0.26, HOUSE_MATS.pot[0], 8); jug.position.set(0.25, 0.97, 0.1); tb.add(jug);
+	const rug = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(2.6, w - 2), Math.min(1.8, d - 2.4)).rotateX(-Math.PI / 2), HOUSE_MATS.rug[Math.floor(R() * 3)]);
+	rug.receiveShadow = true; add(rug, w * 0.05, 0.05, d * 0.12);
+	const shelf = add(box(0.3, 0.06, 1.4, MATS.darkWood), w / 2 - T - 0.16, 1.55, -d * 0.12);
+	for (let k = 0; k < 3; k++) { const p = cyl(0.1 + R() * 0.04, 0.12, 0.26 + R() * 0.12, HOUSE_MATS.pot[k], 8); p.position.set(shelf.position.x, 1.72, shelf.position.z - 0.45 + k * 0.45); g.add(p); }
+	// hearth under the chimney: a stone base and a hood up to the roof; the village builder lights a fire in it
+	add(box(1.3, 0.35, 0.9, MATS.stone), chx, 0.17, chz + 0.1);
+	add(box(1.3, 0.9, 0.25, MATS.stone), chx, 0.8, chz - 0.2);
+	add(box(0.95, h - 1.25 + 0.2, 0.8, MATS.stone), chx, (1.25 + h) / 2 + 0.1, chz);
+	for (const sx of [-1, 1]) add(box(0.2, 0.9, 0.8, MATS.stone), chx + sx * 0.55, 0.8, chz + 0.1);
+	const merged = mergeByMaterial(g, roof);
+	g.userData = {
+		roof: merged.roof, w, d, h, rise, hearth: new THREE.Vector3(chx, 0.38, chz + 0.15),
+		addColliders(x, z, rot) {
+			const c = Math.cos(rot), s = Math.sin(rot);
+			const lb = (lx, lz, bw, bd) => addBox(x + lx * c + lz * s, z - lx * s + lz * c, bw, bd, rot);
+			lb(0, -hz, w / 2, T / 2 + 0.05); lb(-hx, 0, T / 2 + 0.05, d / 2); lb(hx, 0, T / 2 + 0.05, d / 2);
+			const fw = (w / 2 - DW / 2) / 2; lb(-(DW / 2 + fw), hz, fw, T / 2 + 0.05); lb(DW / 2 + fw, hz, fw, T / 2 + 0.05);
+			lb(bed.position.x, bed.position.z, 0.6, 1.05); lb(tb.position.x, tb.position.z, 0.65, 0.42); lb(chx, chz + 0.05, 0.65, 0.45);
+			const rec = { x, z, rot, hw: w / 2, hd: d / 2, roof, h: h + rise };
+			HOUSES.push(rec); return rec;
+		},
+	};
 	return g;
 }
 
@@ -371,11 +468,12 @@ function buildVillage(v, root) {
 		const rad = v.r * 0.55 + R() * v.r * 0.22;
 		const hx = v.x + Math.sin(ang) * rad, hz = v.z + Math.cos(ang) * rad;
 		if (roadDist(hx, hz) < 6) continue;
-		const w = 5 + R() * 3, d = 5 + R() * 2.5, h = 3 + R() * 1.4;
+		const w = 6.2 + R() * 2.4, d = 6 + R() * 2, h = 3.3 + R() * 0.8;
 		const house = makeHouse(R, w, d, h);
 		const rot = Math.atan2(v.x - hx, v.z - hz);
-		house.position.set(hx, getHeight(hx, hz) - 0.1, hz); house.rotation.y = rot;
-		g.add(house); addBox(hx, hz, w / 2 + 0.3, d / 2 + 0.3, rot);
+		house.position.set(hx, getHeight(hx, hz), hz); house.rotation.y = rot;
+		g.add(house); house.userData.addColliders(hx, hz, rot);
+		house.updateMatrixWorld(true); const hp = house.localToWorld(house.userData.hearth.clone()); makeFire(root, hp.x, hp.y, hp.z, 0.55, true);
 		v.houses.push({ x: hx, z: hz, rot });
 		// decor next to the house
 		const sx = hx + Math.cos(rot) * (w / 2 + 1.3), sz = hz - Math.sin(rot) * (w / 2 + 1.3);
@@ -756,6 +854,9 @@ function buildVegetation(root) {
 		if (soft) { mat.defines = { MATTE: 1 }; foliageLook(mat, s.geo === pine || s.geo === snowPine ? 1.5 : 0.95); } // foliage is matte: no bright rims of specular on the soft crown edges
 		if (s.rock || s.geo === mesa) rockLook(mat, s.geo === rockG);
 		if (s.glow) { mat.emissiveMap = null; glowMats.push(mat); mat.onBeforeCompile = ((ob) => (sh) => { ob(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;'); })(mat.onBeforeCompile); }
+		// leaf cards over the crown (sampled from the plant before its vertices are merged)
+		const isPine = s.geo === pine || s.geo === snowPine, isBush = s.geo === bush || s.geo === autumnBush;
+		const cards = soft ? leafCards(s.geo, isPine ? { n: 60, size: 1.2, kind: 'needle', seed: 3 } : isBush ? { n: 22, size: 0.8, seed: 5 } : { n: 110, size: 1.3, seed: 7 }) : null;
 		if (soft && !s.geo.index) s.geo = mergeVertices(s.geo, 1e-3); // smooth crowns share their vertices: index them (far fewer vertices to shade)
 		const im = new THREE.InstancedMesh(s.geo, mat, s.n);
 		let count = 0, tries = 0;
@@ -783,6 +884,12 @@ function buildVegetation(root) {
 			count++;
 		}
 		im.count = count; im.castShadow = !!s.shadow; im.receiveShadow = true;
+		if (cards && count) {
+			const cm = new THREE.InstancedMesh(cards, leafCardMaterial(cards.userData.cardKind, swayMaterial), count);
+			for (let i = 0; i < count; i++) { im.getMatrixAt(i, m4); cm.setMatrixAt(i, m4); im.getColorAt(i, col); cm.setColorAt(i, col); }
+			cm.receiveShadow = true; cm.castShadow = false;
+			for (const t of splitByTile(cm, 350)) root.add(t);
+		}
 		for (const t of splitByTile(im, 350)) root.add(t);
 	}
 }
@@ -893,11 +1000,11 @@ function buildPlateau(root) {
 	// the keeper's overlook on the south rim: a small hut of stone and timber with a flag towards Oakvale
 	{
 		const c = at(S.keeper), g = new THREE.Group(); g.position.copy(c); g.rotation.y = Math.atan2(40, 210) + Math.PI; root.add(g);
-		const hut = makeHouse(R, 4.2, 3.6, 2.6); hut.position.set(-5.5, 0, -4); g.add(hut);
+		const hut = makeHouse(R, 5.6, 5.2, 3.1); hut.position.set(-5.5, 0, -4); g.add(hut);
 		const bannerMat = new THREE.MeshStandardMaterial({ color: 0x2e8a5a, roughness: 0.8, side: THREE.DoubleSide });
 		const pole = cyl(0.08, 0.1, 7, MATS.darkWood, 6); pole.position.set(3.5, 3.5, -2); g.add(pole);
 		const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.4, 8, 1).translate(1.1, 0, 0), bannerMat); flag.position.set(3.5, 6.2, -2); g.add(flag);
-		const wp = new THREE.Vector3(-5.5, 0, -4).applyAxisAngle(new THREE.Vector3(0, 1, 0), g.rotation.y).add(c); addBox(wp.x, wp.z, 2.3, 2, -g.rotation.y);
+		const wp = new THREE.Vector3(-5.5, 0, -4).applyAxisAngle(new THREE.Vector3(0, 1, 0), g.rotation.y).add(c); hut.userData.addColliders(wp.x, wp.z, g.rotation.y);
 	}
 }
 
@@ -932,6 +1039,7 @@ export function buildWorld(scene, grassTex) {
 	scene.add(terrain);
 	const root = new THREE.Group(); scene.add(root);
 	VILLAGES.forEach(v => buildVillage(v, root));
+	TERRAIN.houses = HOUSES; // the grass field keeps out of house footprints
 	CAMPS.forEach(c => buildCamp(c, root));
 	buildFortress(FORTRESS, root);
 	buildShrines(root);
