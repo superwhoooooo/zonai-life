@@ -106,16 +106,18 @@ export function makeGrass(scene, T, texAvg) {
 	for (let i = 0; i < T.S1 * T.S1 * 4; i++) cData[i] = Math.max(0, Math.min(255, Math.round(T.colors[i] * 255)));
 	const cTex = new THREE.DataTexture(cData, T.S1, T.S1, THREE.RGBAFormat);
 	cTex.minFilter = cTex.magFilter = THREE.LinearFilter; cTex.needsUpdate = true;
+	const kTex = new THREE.DataTexture(T.grass, T.S1, T.S1, THREE.RGBAFormat); // density, autumn, frost, fen
+	kTex.minFilter = kTex.magFilter = THREE.LinearFilter; kTex.needsUpdate = true;
 
 	const U = {
-		uHeight: { value: hTex }, uCol: { value: cTex }, uCenter: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector3(0, -999, 0) },
+		uHeight: { value: hTex }, uCol: { value: cTex }, uKind: { value: kTex }, uCenter: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector3(0, -999, 0) },
 		uTime: { value: 0 }, uTexAvg: { value: texAvg }, uWorld: { value: new THREE.Vector3(T.HALF, T.CELL, T.SEG) },
 	};
 	const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
 	mat.defines = { MATTE: 1 };
 	mat.onBeforeCompile = (sh) => {
 		Object.assign(sh.uniforms, U);
-		sh.vertexShader = `uniform sampler2D uHeight; uniform sampler2D uCol; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uTexAvg; uniform vec3 uWorld;
+		sh.vertexShader = `uniform sampler2D uHeight; uniform sampler2D uCol; uniform sampler2D uKind; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uTexAvg; uniform vec3 uWorld;
 attribute vec2 aOff; attribute vec4 aRnd; varying vec3 vGrass;
 float hAt( vec2 p ) {
 	vec2 f = ( p + uWorld.x ) / uWorld.y; ivec2 i = ivec2( floor( f ) ); vec2 t = f - vec2( i );
@@ -132,22 +134,40 @@ float hAt( vec2 p ) {
 	vec4 tc = texture2D( uCol, uv );
 	float h = hAt( w );
 	float inside = step( 0.0, uv.x ) * step( uv.x, 1.0 ) * step( 0.0, uv.y ) * step( uv.y, 1.0 );
-	float grow = smoothstep( 0.3, 0.7, tc.a ) * ( 1.0 - smoothstep( RAD * 0.7, RAD, dist ) ) * smoothstep( 0.4, 1.0, h ) * inside;
-	float bh = ( 0.26 + aRnd.y * 0.34 ) * grow;
+	vec4 gk = texture2D( uKind, uv ); // r density, g autumn, b frost, a fen
+	float meadowW = max( 0.0, 1.0 - gk.g - gk.b - gk.a );
+	float r5 = fract( aRnd.x * 13.7 + aRnd.y * 7.1 ), r6 = fract( aRnd.z * 9.3 + aRnd.w * 5.7 );
+	float dens = gk.r * ( 1.0 - smoothstep( RAD * 0.7, RAD, dist ) ) * smoothstep( 0.4, 1.0, h ) * inside;
+	float patchN = sin( w.x * 0.11 + sin( w.y * 0.07 ) * 2.0 ) * sin( w.y * 0.13 + sin( w.x * 0.05 ) * 2.0 ); // -1..1, soft blobs ~25 m across
+	dens *= mix( 1.0, smoothstep( 0.05, 0.5, patchN ) * 1.6, gk.b ); // tundra tufts grow in clumps
+	float grow = smoothstep( 0.0, 0.15, dens - r6 * 0.97 );
+	float reed = step( 0.955, aRnd.w ) * step( 0.5, gk.a );           // fen reeds: tall, straight, a brown head
+	float flower = step( 0.993 - smoothstep( 0.3, 0.9, patchN ) * 0.06, r5 ) * step( 0.6, meadowW ); // meadow flowers, in drifts: a coloured head on the tip
+	float bh = ( 0.26 + aRnd.y * 0.34 ) * grow * ( 1.0 + gk.g * 0.25 - gk.b * 0.35 + gk.a * 0.75 + reed * 2.3 + flower * 0.2 );
 	float ang = aRnd.x * 6.2831853, ca = cos( ang ), sa = sin( ang );
 	vec2 wind = vec2( 0.83, 0.55 );
 	float gust = pow( sin( dot( w, wind ) * 0.09 - uTime * 1.7 ) * 0.5 + 0.5, 3.0 );
-	float sway = sin( uTime * 2.3 + aRnd.z * 6.28 + w.x * 0.35 ) * 0.1 + gust * 0.55 + ( aRnd.w - 0.5 ) * 0.35;
+	float stiff = 1.0 - reed * 0.6;
+	float sway = stiff * sin( uTime * 2.3 + aRnd.z * 6.28 + w.x * 0.35 ) * 0.1 + gust * 0.55 + ( aRnd.w - 0.5 ) * 0.35;
 	vec2 bend = wind * sway;
 	vec2 away = w - uPlayer.xz; float pd = length( away ) + 1e-4;
 	bend += away / pd * smoothstep( 1.4, 0.2, pd ) * 1.3 * step( abs( uPlayer.y - h ), 1.6 );
 	float yk = position.y * position.y;
 	vec3 objectNormal = normalize( vec3( bend.x * 0.4, 1.0, bend.y * 0.4 ) );
 	vec3 ground = tc.rgb * mix( vec3( 1.0 ), uTexAvg * 2.3, tc.a );
-	vGrass = ground * mix( 0.72, 1.16, position.y ) + vec3( 0.06, 0.07, 0.02 ) * gust * position.y;
+	float gy = position.y, gv = 0.85 + aRnd.y * 0.3;
+	vec3 meadowC = ground * mix( 0.72, 1.16, gy );
+	vec3 autumnC = mix( vec3( 0.26, 0.12, 0.03 ), mix( vec3( 0.78, 0.47, 0.1 ), vec3( 0.7, 0.2, 0.05 ), r5 * r5 ), gy ) * gv;
+	vec3 frostC = mix( vec3( 0.42, 0.52, 0.48 ), vec3( 1.0, 1.02, 1.06 ), smoothstep( 0.0, 0.6, gy ) ) * gv;
+	vec3 fenC = mix( vec3( 0.035, 0.05, 0.018 ), vec3( 0.2, 0.26, 0.07 ), gy ) * gv;
+	fenC = mix( fenC, mix( vec3( 0.12, 0.16, 0.05 ), vec3( 0.09, 0.045, 0.02 ), step( 0.7, gy ) ), reed );
+	vGrass = meadowC * meadowW + autumnC * gk.g + frostC * gk.b + fenC * gk.a;
+	vec3 petal = r6 < 0.3 ? vec3( 0.9, 0.88, 0.8 ) : r6 < 0.55 ? vec3( 0.95, 0.7, 0.08 ) : r6 < 0.8 ? vec3( 0.5, 0.35, 0.85 ) : vec3( 0.9, 0.3, 0.42 );
+	vGrass = mix( vGrass, petal, flower * step( 0.7, gy ) );
+	vGrass += vec3( 0.06, 0.07, 0.02 ) * gust * gy;
 `)
 			.replace('#include <begin_vertex>', `
-	vec3 transformed = vec3( position.x * 0.09 * ( 0.7 + aRnd.w * 0.6 ), position.y * bh, 0.0 );
+	vec3 transformed = vec3( position.x * 0.09 * ( 0.7 + aRnd.w * 0.6 ) * ( 1.0 + flower * step( 0.7, position.y ) * 2.0 - reed * 0.55 ), position.y * bh, 0.0 );
 	transformed = vec3( transformed.x * ca, transformed.y, transformed.x * sa );
 	transformed.xz += bend * yk * bh;
 	transformed.y -= length( bend ) * yk * bh * 0.3;

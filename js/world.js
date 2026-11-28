@@ -204,7 +204,7 @@ function buildTerrain(grassTex) {
 		col[i * 4] = c.r; col[i * 4 + 1] = c.g; col[i * 4 + 2] = c.b; col[i * 4 + 3] = mask;
 		// grass of every biome: lush meadow, golden Emberwood, sparse frosted tufts on tundra snow, tall fen grass and reeds
 		const frostG = bw[BI.snow] * smoothstep(0.55, 0.75, ny);
-		const dens = open * Math.min(1, bw[BI.meadow] + bw[BI.autumn] * (0.85 + nz * 0.3) + bw[BI.swamp] * 0.9 + frostG * 0.32 + bw[BI.desert] * 0.03);
+		const dens = open * Math.min(1, bw[BI.meadow] + bw[BI.autumn] * (0.85 + nz * 0.3) + bw[BI.swamp] * 0.9 + frostG * 0.4 + bw[BI.desert] * 0.03);
 		gk[i * 4] = Math.round(255 * Math.max(0, Math.min(1, dens))); gk[i * 4 + 1] = Math.round(255 * bw[BI.autumn]); gk[i * 4 + 2] = Math.round(255 * bw[BI.snow]); gk[i * 4 + 3] = Math.round(255 * bw[BI.swamp]);
 	}
 	geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
