@@ -37,6 +37,15 @@ right click turns it (Shift + right click tips it over), and left click lets go.
 another prop until the green blob appears, then press **E** to glue them together, or press **X**
 to pull a contraption apart.
 
+### On a phone or tablet
+
+Touch controls switch on by themselves on touch screens (add `?touch` to the URL to try them on a desktop). Play in landscape.
+
+- **Left thumb:** drag anywhere on the left side of the screen to move (a stick appears where you touch).
+- **Right thumb:** drag on the rest of the screen to look around.
+- **Buttons (bottom right):** ⚔️ attack (hold to charge a spin) · ⤒ jump, climb-leap and glide · 💨 dash · ✋ talk, loot, ride and glue · 🏃 sprint (hold).
+- **Top row:** 🟩 Ultrahand · 🗡️ weapons and 🍎 food (tap for the next one, or hold and slide sideways to pick) · 🧪 potion · 🎯 lock on · ✂️ unglue (while holding something) · 🎒 inventory · 🗺️ map · ⏸ pause.
+
 ## What's in it
 
 - Procedural island terrain from ImprovedNoise, as in `webgl_geometry_terrain`. It has mountain

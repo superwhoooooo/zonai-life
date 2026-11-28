@@ -14,7 +14,7 @@ import {
 import { Particles, Sfx, FloatText } from './fx.js';
 import { Ultrahand } from './ultrahand.js';
 import { CREATURES, startCrumble, updateCrumble } from './creatures.js';
-import { PAINT, rim, makeGrass, textureAverage } from './look.js';
+import { PAINT, HAZE, HAZE_FAR, rim, makeGrass, textureAverage } from './look.js';
 
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
@@ -25,7 +25,10 @@ const DAY_LENGTH = 48 * 60; // seconds for a full cycle: 24 minutes of day, then
 
 // ============================================================== renderer / scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+// phones and tablets: touch controls, and fewer pixels (their screens are dense and their GPUs small)
+const TOUCH = new URLSearchParams(location.search).has('touch') || matchMedia('(pointer: coarse)').matches;
+const MAX_DPR = TOUCH ? 1.25 : 1.5;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -764,7 +767,8 @@ function updateGolem(dt) {
 }
 
 function inputDir() {
-	const ix = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), iz = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+	let ix = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), iz = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+	if (STICK.on && Math.hypot(STICK.x, STICK.y) > 0.2) { ix = STICK.x; iz = -STICK.y; } // the on-screen stick
 	const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
 	let mx = -sy * iz + cy * ix, mz = -cy * iz - sy * ix;
 	const l = Math.hypot(mx, mz);
@@ -3816,6 +3820,7 @@ function updateDay(dt) {
 		scene.fog.color.r += _fc.r * w; scene.fog.color.g += _fc.g * w; scene.fog.color.b += _fc.b * w;
 		near += b.near * w; far += b.far * w;
 	});
+	if (HAZE) { const k = THREE.MathUtils.lerp(1.15, HAZE_FAR, smoothstep(320, 680, far)); near *= k; far *= k; } // open biomes lean on the haze in look.js; the misty fen and tundra keep most of their fog
 	scene.fog.near = near; scene.fog.far = far;
 	setNightGlow(1 - dayF);
 	if (caveF > 0) { // underground: no sun, dim ambient, close dark fog
@@ -4363,6 +4368,99 @@ addEventListener('resize', () => {
 	particles.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value = window.innerHeight / 2;
 });
 
+// ============================================================== touch controls (phones and tablets)
+// Left thumb: a floating stick wherever it lands. Right thumb: drag anywhere to look, buttons for actions.
+// Buttons mostly press the same keys as the keyboard, so every mode (inventory, quick-select, dialogs, Ultrahand) just works.
+const STICK = { on: false, id: null, ox: 0, oy: 0, x: 0, y: 0 };
+const press = (code) => dispatchEvent(new KeyboardEvent('keydown', { code, key: code }));
+const release = (code) => dispatchEvent(new KeyboardEvent('keyup', { code, key: code }));
+function setupTouch() {
+	document.body.classList.add('touch');
+	const T = document.createElement('div'); T.id = 'touch'; T.className = 'hidden';
+	T.innerHTML = `<div id="tstick"><i></i></div>
+		<div class="tbig">
+			<button data-t="atk" class="t-atk">⚔️</button><button data-t="jump" class="t-jump">⤒</button>
+			<button data-t="dash" class="t-dash">💨</button><button data-t="act" class="t-act">✋</button>
+			<button data-t="sprint" class="t-sprint">🏃</button>
+		</div>
+		<div class="ttop"><button data-t="uh" title="Ultrahand">🟩</button><button data-t="wpn" title="Weapons (hold &amp; slide)">🗡️</button><button data-t="food" title="Food (hold &amp; slide)">🍎</button><button data-t="pot" title="Potion">🧪</button><button data-t="lock" title="Lock on">🎯</button><button data-t="unglue" class="t-ctx" title="Unglue / drop">✂️</button><i></i><button data-t="inv">🎒</button><button data-t="map">🗺️</button><button data-t="menu">⏸</button></div>`;
+	$('hud').appendChild(T);
+	const knob = T.querySelector('#tstick'), dot = knob.querySelector('i'), R = 56;
+	const look = { id: null, x: 0, y: 0 }, held = new Map(); // pointerId -> button name
+	const KEY = { jump: 'Space', dash: 'KeyQ', act: 'KeyE', pot: 'KeyR', lock: 'KeyT', uh: 'KeyF', inv: 'Tab', map: 'KeyM', unglue: 'KeyX', wpn: 'KeyC', food: 'KeyZ', sprint: 'ShiftLeft' };
+	const down = (name, e) => {
+		sfx.init();
+		if (name === 'atk') { if (!running || dialogOpen || QS.open) return; P.lmbDown = true; P.lmbT = clock; if (UHS.aiming) uhClick(); else attackPressed(); return; }
+		if (name === 'menu') { if (running && !P.dead) { paused = !paused; $('pause').classList.toggle('hidden', !paused); } return; }
+		if (name === 'sprint') { keys.ShiftLeft = true; return; }
+		if (name === 'wpn' || name === 'food') { held.set(e.pointerId, { name, x: e.clientX, acc: 0 }); }
+		press(KEY[name]);
+	};
+	const up = (name) => {
+		if (name === 'atk') P.lmbDown = false;
+		else if (name === 'sprint') keys.ShiftLeft = false;
+		else if (KEY[name]) release(KEY[name]);
+	};
+	for (const b of T.querySelectorAll('button')) {
+		const name = b.dataset.t;
+		b.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); // no follow-up click landing on whatever the button opened
+		b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); try { b.setPointerCapture(e.pointerId); } catch { /* already lifted */ } b.classList.add('on'); down(name, e); });
+		const end = (e) => { b.classList.remove('on'); held.delete(e.pointerId); up(name); };
+		b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
+		b.addEventListener('pointermove', (e) => { // hold a quick-select button and slide sideways to pick
+			const h = held.get(e.pointerId); if (!h) return;
+			h.acc += e.clientX - h.x; h.x = e.clientX;
+			if (Math.abs(h.acc) > 34) { quickMove(Math.sign(h.acc)); h.acc = 0; }
+		});
+	}
+	// the screen itself: left 40% is the stick, the rest is look
+	const canvas = renderer.domElement;
+	canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); // no fake mouse clicks (they would attack)
+	canvas.addEventListener('pointerdown', (e) => {
+		if (e.pointerType === 'mouse' || !running) return;
+		sfx.init(); try { canvas.setPointerCapture(e.pointerId); } catch { /* already lifted */ }
+		if (e.clientX < innerWidth * 0.4 && STICK.id === null) {
+			Object.assign(STICK, { id: e.pointerId, on: true, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+			knob.style.left = e.clientX + 'px'; knob.style.top = e.clientY + 'px'; knob.classList.add('on'); dot.style.transform = '';
+		} else if (look.id === null) Object.assign(look, { id: e.pointerId, x: e.clientX, y: e.clientY });
+	});
+	canvas.addEventListener('pointermove', (e) => {
+		if (e.pointerId === STICK.id) {
+			let dx = e.clientX - STICK.ox, dy = e.clientY - STICK.oy; const d = Math.hypot(dx, dy);
+			if (d > R) { dx *= R / d; dy *= R / d; }
+			STICK.x = dx / R; STICK.y = dy / R; dot.style.transform = `translate(${dx}px, ${dy}px)`;
+		} else if (e.pointerId === look.id) {
+			const dx = e.clientX - look.x, dy = e.clientY - look.y; look.x = e.clientX; look.y = e.clientY;
+			if (!running || dialogOpen || invOpen) return;
+			if (QS.open) { QS.acc += dx; if (Math.abs(QS.acc) > 34) { quickMove(Math.sign(QS.acc)); QS.acc = 0; } return; }
+			cam.yaw -= dx * 0.0065;
+			cam.pitch = Math.max(-0.35, Math.min(1.25, cam.pitch + dy * 0.005));
+		}
+	});
+	const lift = (e) => {
+		if (e.pointerId === STICK.id) { Object.assign(STICK, { id: null, on: false, x: 0, y: 0 }); knob.classList.remove('on'); }
+		if (e.pointerId === look.id) look.id = null;
+	};
+	canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
+	// big map and inventory close with a tap; the pause menu resumes without a pointer lock
+	$('bigmap').addEventListener('click', () => { if (mapOpen) press('KeyM'); });
+	const x = document.createElement('button'); x.className = 'inv-close'; x.textContent = '✕'; x.onclick = () => closeInv(); $('inv').appendChild(x);
+	// a tap on the start button goes full screen and holds landscape where the browser allows it
+	for (const id of ['btn-new', 'btn-continue']) $(id).addEventListener('click', () => {
+		const de = document.documentElement;
+		try { const r = (de.requestFullscreen || de.webkitRequestFullscreen)?.call(de, { navigationUI: 'hide' }); r?.then?.(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch { /* not allowed */ }
+	});
+	return T;
+}
+const TOUCH_UI = TOUCH ? setupTouch() : null;
+function updateTouchUI() { // show the pad only while playing; the unglue button only while holding something
+	if (!TOUCH_UI) return;
+	TOUCH_UI.classList.toggle('hidden', !running || P.dead || invOpen);
+	TOUCH_UI.classList.toggle('uh-held', !!(UH && UH.held));
+	TOUCH_UI.classList.toggle('dialog', dialogOpen);
+	TOUCH_UI.classList.toggle('mounted', !!P.mounted);
+}
+
 // ============================================================== start
 function startGame(fromSave) {
 	const s = fromSave ? save : null;
@@ -4480,6 +4578,7 @@ function frame(now) {
 	const dt = Math.min(0.05, (now - last) / 1000); last = now;
 	if (!world) { scene.updateMatrixWorld(); renderer.render(scene, camera); return; }
 	if (QS.kind && !QS.open && performance.now() - QS.t0 > 180) quickShow();
+	updateTouchUI();
 	const active = running && !paused && !dialogOpen && !invOpen && !QS.open;
 	if (active) {
 		hitStop -= dt;
@@ -4538,7 +4637,7 @@ scene.matrixWorldAutoUpdate = false; // frame() updates it once; the water's ref
 
 // ---- adaptive resolution: when frames run slow for a while, draw fewer pixels; when there is headroom, draw more.
 // It never goes above the normal pixel ratio or below 55% of it.
-const RES = { base: Math.min(window.devicePixelRatio, 1.5), scale: 1, avg: 16.7, last: 0, t: 0 };
+const RES = { base: Math.min(window.devicePixelRatio, MAX_DPR), scale: 1, avg: 16.7, last: 0, t: 0 };
 const FIXED_RES = new URLSearchParams(location.search).has('fixres'); // for measuring: keep the resolution still
 function adaptResolution(now) {
 	if (FIXED_RES) return;

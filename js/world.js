@@ -170,7 +170,7 @@ function buildTerrain(grassTex) {
 	}
 	geo.computeVertexNormals();
 	const nrm = geo.attributes.normal;
-	const col = new Float32Array(pos.count * 4);
+	const col = new Float32Array(pos.count * 4), gk = new Uint8Array(pos.count * 4); // gk: GPU grass map (density, autumn, frost, fen)
 	const tint1 = new THREE.Color(1, 1, 1), tint2 = new THREE.Color(0.72, 0.8, 0.62);
 	const sand = new THREE.Color(0xdcc993), wet = new THREE.Color(0x8c8160), rock = new THREE.Color(0x8a8076),
 		snow = new THREE.Color(0xf4f7fb), dirt = new THREE.Color(0xa88759), scorch = new THREE.Color(0x4a3b2e),
@@ -180,7 +180,7 @@ function buildTerrain(grassTex) {
 	for (let i = 0; i < pos.count; i++) {
 		const x = pos.getX(i), z = pos.getZ(i), h = HEIGHTS[i], ny = nrm.getY(i);
 		c.copy(tint1).lerp(tint2, smoothstep(-0.25, 0.35, fbm(x / 90, z / 90, 3, 7.7)));
-		let mask = 1;
+		let mask = 1, open = 1; // open: ground free of sand, rock, snow, roads and settlements
 		const bw = biomeWeights(x, z), nz = fbm(x / 25, z / 25, 2, 9.9);
 		// biome ground: autumn/swamp tint the grass, desert/snow/ash replace it
 		c.lerp(autumnG, bw[BI.autumn] * Math.min(1, 0.8 + nz)); mask *= 1 - bw[BI.autumn] * 0.6;
@@ -188,23 +188,27 @@ function buildTerrain(grassTex) {
 		c.lerp(desertS.clone().offsetHSL(0, 0, nz * 0.08), bw[BI.desert]); mask *= 1 - bw[BI.desert];
 		c.lerp(snow, bw[BI.snow] * smoothstep(0.55, 0.75, ny)); mask *= 1 - bw[BI.snow] * smoothstep(0.55, 0.75, ny);
 		c.lerp(nz > 0.18 ? ember : ashG, bw[BI.ash]); mask *= 1 - bw[BI.ash];
-		const s = smoothstep(2.6, 1.2, h) * (1 - bw[BI.swamp]); c.lerp(sand, s); mask *= 1 - s;
+		const s = smoothstep(2.6, 1.2, h) * (1 - bw[BI.swamp]); c.lerp(sand, s); mask *= 1 - s; open *= 1 - s;
 		c.lerp(mud, smoothstep(2.4, 0.6, h) * bw[BI.swamp]);
 		c.lerp(wet, smoothstep(0, -2, h));
 		const onTop = smoothstep(PLATEAU.r + 2, PLATEAU.r - 8, Math.hypot(x - PLATEAU.x, z - PLATEAU.z)); // the plateau top stays green
 		const rk = Math.max(smoothstep(0.86, 0.7, ny), smoothstep(46, 62, h) * (1 - onTop));
-		c.lerp(rock, rk); mask *= 1 - rk;
+		c.lerp(rock, rk); mask *= 1 - rk; open *= 1 - rk;
 		const sn = smoothstep(70, 82, h) * smoothstep(0.62, 0.8, ny);
-		c.lerp(snow, sn); mask *= 1 - sn;
+		c.lerp(snow, sn); mask *= 1 - sn; open *= 1 - sn;
 		const rd = smoothstep(4.2, 2.0, roadDist(x, z)) * smoothstep(0.5, 2.5, h);
-		c.lerp(dirt, rd * 0.9); mask *= 1 - rd * 0.85;
-		for (const v of VILLAGES) { const d = Math.hypot(x - v.x, z - v.z); if (d < v.r) { const t = smoothstep(v.r * 0.35, v.r * 0.2, d); c.lerp(dirt, t * 0.8); mask *= 1 - t * 0.8; } }
-		for (const k of CAMPS) { const d = Math.hypot(x - k.x, z - k.z); if (d < k.r + 4) { const t = smoothstep(k.r + 4, k.r * 0.5, d); c.lerp(scorch, t * 0.75); mask *= 1 - t * 0.85; } }
-		{ const d = Math.hypot(x - FORTRESS.x, z - FORTRESS.z); if (d < FORTRESS.r + 6) { const t = smoothstep(FORTRESS.r + 6, FORTRESS.r - 4, d); c.lerp(rock, t * 0.6); mask *= 1 - t * 0.9; } }
+		c.lerp(dirt, rd * 0.9); mask *= 1 - rd * 0.85; open *= 1 - rd * 0.85;
+		for (const v of VILLAGES) { const d = Math.hypot(x - v.x, z - v.z); if (d < v.r) { const t = smoothstep(v.r * 0.35, v.r * 0.2, d); c.lerp(dirt, t * 0.8); mask *= 1 - t * 0.8; open *= 1 - t * 0.8; } }
+		for (const k of CAMPS) { const d = Math.hypot(x - k.x, z - k.z); if (d < k.r + 4) { const t = smoothstep(k.r + 4, k.r * 0.5, d); c.lerp(scorch, t * 0.75); mask *= 1 - t * 0.85; open *= 1 - t * 0.85; } }
+		{ const d = Math.hypot(x - FORTRESS.x, z - FORTRESS.z); if (d < FORTRESS.r + 6) { const t = smoothstep(FORTRESS.r + 6, FORTRESS.r - 4, d); c.lerp(rock, t * 0.6); mask *= 1 - t * 0.9; open *= 1 - t * 0.9; } }
 		col[i * 4] = c.r; col[i * 4 + 1] = c.g; col[i * 4 + 2] = c.b; col[i * 4 + 3] = mask;
+		// grass of every biome: lush meadow, golden Emberwood, sparse frosted tufts on tundra snow, tall fen grass and reeds
+		const frostG = bw[BI.snow] * smoothstep(0.55, 0.75, ny);
+		const dens = open * Math.min(1, bw[BI.meadow] + bw[BI.autumn] * (0.85 + nz * 0.3) + bw[BI.swamp] * 0.9 + frostG * 0.32 + bw[BI.desert] * 0.03);
+		gk[i * 4] = Math.round(255 * Math.max(0, Math.min(1, dens))); gk[i * 4 + 1] = Math.round(255 * bw[BI.autumn]); gk[i * 4 + 2] = Math.round(255 * bw[BI.snow]); gk[i * 4 + 3] = Math.round(255 * bw[BI.swamp]);
 	}
 	geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
-	Object.assign(TERRAIN, { heights: HEIGHTS, colors: col, S1, SEG, CELL, HALF });
+	Object.assign(TERRAIN, { heights: HEIGHTS, colors: col, grass: gk, S1, SEG, CELL, HALF });
 	grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
 	grassTex.repeat.set(260, 260);
 	grassTex.colorSpace = THREE.SRGBColorSpace;

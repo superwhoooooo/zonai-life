@@ -31,6 +31,44 @@ if (PAINT) {
 #endif
 ` + C.opaque_fragment;
 }
+// ---- distance haze (aerial perspective): far land fades into a soft blue-white but stays a readable silhouette
+// instead of vanishing into a wall of fog. Haze is thicker low down and thinner up high, so peaks stand out above
+// hazy valleys. Each biome's linear fog still applies on top (thick in the fen and tundra), with its far end pushed
+// out. ?nohaze turns this off.
+export const HAZE = PAINT && !new URLSearchParams(location.search).has('nohaze');
+export const HAZE_FAR = 1.9; // biome fog far distances are stretched by this when the haze is on
+if (HAZE) {
+	const C = THREE.ShaderChunk;
+	C.fog_pars_vertex = '#ifdef USE_FOG\n\tvarying float vFogDepth;\n\tvarying float vFogY;\n#endif';
+	C.fog_vertex = '#ifdef USE_FOG\n\tvFogDepth = - mvPosition.z;\n\tvFogY = ( vec4( mvPosition.xyz - viewMatrix[ 3 ].xyz, 0.0 ) * viewMatrix ).y;\n#endif';
+	C.fog_pars_fragment = `#ifdef USE_FOG
+	uniform vec3 fogColor;
+	varying float vFogDepth;
+	varying float vFogY;
+	#ifdef FOG_EXP2
+		uniform float fogDensity;
+	#else
+		uniform float fogNear;
+		uniform float fogFar;
+	#endif
+#endif`;
+	C.fog_fragment = `#ifdef USE_FOG
+	#ifdef FOG_EXP2
+		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+	#else
+		float fogY = 0.5 * ( vFogY + cameraPosition.y );
+		float airK = mix( 0.62, 1.0, exp( - max( fogY - 15.0, 0.0 ) / 140.0 ) );
+		float air = ( 1.0 - exp( - pow( vFogDepth / 470.0, 1.35 ) * airK ) ) * 0.9;
+		float mist = smoothstep( fogNear, fogFar, vFogDepth );
+		vec3 hazeC = min( fogColor * vec3( 0.8, 0.95, 1.12 ) + vec3( 0.0, 0.02, 0.05 ), vec3( 1.0 ) );
+		float lum = dot( gl_FragColor.rgb, vec3( 0.3, 0.55, 0.15 ) );
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( lum ), air * 0.35 );
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, hazeC, air );
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, mist );
+	#endif
+#endif`;
+}
 // give a material the rim light (characters and monsters)
 export function rim(mat, k = 1) {
 	if (!PAINT || !mat || !mat.isMeshStandardMaterial) return mat;
