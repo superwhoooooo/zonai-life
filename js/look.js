@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 
 export const PAINT = !new URLSearchParams(location.search).has('classic');
+export const SOFT_TREES = PAINT && !new URLSearchParams(location.search).has('hardtrees');
 
 // ---- soft-toon light for every lit material: lit faces read as one flat, bright tone, the terminator is a short
 // soft band, and the dark side keeps a little wrap-around so nothing goes muddy. Specular is toned down (matte).
@@ -15,7 +16,7 @@ if (PAINT) {
 		from.replace('float dotNL = saturate( dot( geometryNormal, directLight.direction ) );', 'float dotNL = paintRamp( dot( geometryNormal, directLight.direction ) );'));
 	C.lights_physical_pars_fragment = C.lights_physical_pars_fragment.replace(
 		'reflectedLight.directSpecular += irradiance * specularBRDF * material.multiScatteringCompensation;',
-		'reflectedLight.directSpecular += irradiance * specularBRDF * material.multiScatteringCompensation * 0.45;');
+		'#ifdef MATTE\n\treflectedLight.directSpecular += vec3( 0.0 );\n#else\n\treflectedLight.directSpecular += irradiance * specularBRDF * material.multiScatteringCompensation * 0.45;\n#endif');
 	// a warm rim of sunlight round the silhouette, for materials that ask for it (defines.RIM = strength)
 	C.opaque_fragment = `#ifdef RIM
 	{
@@ -43,7 +44,7 @@ export function rim(mat, k = 1) {
 // (so the field melts into the earth), sways, ripples in travelling gusts, and parts round the hero's feet.
 // It grows only where the terrain is grassy (the terrain colour's alpha is its grass mask).
 export function makeGrass(scene, T, texAvg) {
-	const N = 170000, L = 84, R = 40;
+	const N = 130000, L = 76, R = 36;
 	// one blade: three tapering segments and a tip, x across, y = 0..1 up
 	const bw = [0.5, 0.42, 0.27, 0], by = [0, 0.38, 0.72, 1];
 	const pos = [], idx = [];
@@ -73,6 +74,7 @@ export function makeGrass(scene, T, texAvg) {
 		uTime: { value: 0 }, uTexAvg: { value: texAvg }, uWorld: { value: new THREE.Vector3(T.HALF, T.CELL, T.SEG) },
 	};
 	const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+	mat.defines = { MATTE: 1 };
 	mat.onBeforeCompile = (sh) => {
 		Object.assign(sh.uniforms, U);
 		sh.vertexShader = `uniform sampler2D uHeight; uniform sampler2D uCol; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uTexAvg; uniform vec3 uWorld;
@@ -140,7 +142,7 @@ export function textureAverage(tex) {
 // ---- soft, rounded tree crowns: normals point out from the middle of the whole crown, so light wraps it like one
 // big soft shape (instead of every facet catching the sun), and colour darkens toward the underside.
 export function puff(geo, cx, cy, cz, R, { bend = 0.8, dark = 0.6, light = 1.12 } = {}) {
-	if (!PAINT) return geo;
+	if (!SOFT_TREES) return geo;
 	const p = geo.attributes.position, n = geo.attributes.normal, c = geo.attributes.color, v = new THREE.Vector3(), o = new THREE.Vector3();
 	for (let i = 0; i < p.count; i++) {
 		v.set(p.getX(i) - cx, p.getY(i) - cy, p.getZ(i) - cz).normalize();

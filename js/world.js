@@ -1,9 +1,9 @@
 // World generation: terrain (ImprovedNoise, as in threejs.org webgl_geometry_terrain),
 // villages, bandit camps, the Iron Fortress, shrines, chests, forests and collisions.
 import * as THREE from 'three';
-import { PAINT, puff } from './look.js';
+import { SOFT_TREES as PAINT, puff } from './look.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const WORLD_SIZE = 1400, HALF = WORLD_SIZE / 2, SEG = 320, CELL = WORLD_SIZE / SEG, S1 = SEG + 1;
 
@@ -634,7 +634,7 @@ function pickWardenSite() {
 }
 function buildVegetation(root) {
 	const R = rng(4242);
-	const RS = PAINT ? 10 : 7; // round, softly lit tiers in the painterly look
+	const RS = PAINT ? 9 : 7; // round, softly lit tiers in the painterly look
 	const tier = (r, h, y, c) => puff(colored(new THREE.ConeGeometry(r, h, RS).translate(0, y, 0), c), 0, y - h * 0.55, 0, h * 0.9, { bend: 0.55, dark: 0.55, light: 1.15 });
 	const pineParts = (c1, c2, c3) => [
 		colored(new THREE.CylinderGeometry(0.22, 0.32, 2, 6).translate(0, 1, 0), 0x5a3d26),
@@ -646,19 +646,19 @@ function buildVegetation(root) {
 		colored(new THREE.ConeGeometry(1.3, 0.8, 7).translate(0, 5.3, 0), 0xf2f6fb),
 		colored(new THREE.ConeGeometry(0.75, 1.0, 7).translate(0, 6.45, 0), 0xf8fbff)]);
 	// broadleaf crowns: in the painterly look, a clump of round puffs lit as one soft ball, darker underneath
-	const blob = (r, x, y, z, c, seed) => {
-		const g = new THREE.IcosahedronGeometry(r, PAINT ? 1 : 0), p = g.attributes.position;
+	const blob = (r, x, y, z, c, seed, detail = PAINT ? 1 : 0) => {
+		const g = new THREE.IcosahedronGeometry(r, detail), p = g.attributes.position;
 		if (PAINT) for (let i = 0; i < p.count; i++) { const k = 1 + (Math.sin(p.getX(i) * 3.1 + seed) * Math.sin(p.getY(i) * 2.7 + seed * 1.7) * Math.sin(p.getZ(i) * 2.9)) * 0.12; p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); }
 		return colored(g.translate(x, y, z), c);
 	};
 	const oakOf = (c1, c2, c3) => mergeGeometries([
 		colored(new THREE.CylinderGeometry(0.25, 0.4, 3, 6).translate(0, 1.5, 0), 0x5e4128),
-		...(PAINT ? [blob(2.1, 0, 4.5, 0, c1, 1), blob(1.55, 1.3, 3.9, 0.7, c2, 2), blob(1.5, -1.2, 4.0, -0.6, c3, 3), blob(1.35, 0.2, 5.5, -0.3, c2, 4), blob(1.25, -0.5, 3.7, 1.15, c1, 5), blob(1.2, 0.6, 3.8, -1.2, c3, 6)]
+		...(PAINT ? [blob(2.2, 0, 4.5, 0, c1, 1), blob(1.6, 1.3, 3.9, 0.6, c2, 2), blob(1.55, -1.2, 4.0, -0.6, c3, 3), blob(1.4, 0.1, 5.4, -0.2, c2, 4), blob(1.3, -0.4, 3.7, 1.2, c1, 5, 0)]
 			.map(g => puff(g, 0, 4.4, 0, 2.6))
 			: [blob(2.2, 0, 4.2, 0, c1), blob(1.6, 1.1, 3.6, 0.6, c2), blob(1.5, -1.0, 3.8, -0.5, c3)]),
 	]);
 	const oak = oakOf(0x4f8a35, 0x5c9a3c, 0x467d30);
-	const bushOf = (c) => PAINT ? puff(mergeGeometries([blob(0.75, 0, 0.5, 0, c, 7), blob(0.55, 0.5, 0.4, 0.2, c, 8), blob(0.5, -0.45, 0.38, -0.2, c, 9)]), 0, 0.3, 0, 0.8)
+	const bushOf = (c) => PAINT ? puff(mergeGeometries([blob(0.75, 0, 0.5, 0, c, 7, 0), blob(0.55, 0.5, 0.4, 0.2, c, 8, 0), blob(0.5, -0.45, 0.38, -0.2, c, 9, 0)]), 0, 0.3, 0, 0.8, { bend: 0.95 })
 		: colored(new THREE.IcosahedronGeometry(0.9, 0).scale(1, 0.75, 1).translate(0, 0.45, 0), c);
 	const bush = bushOf(0x4c8a34);
 	const autumnBush = bushOf(0xc8642a);
@@ -747,7 +747,9 @@ function buildVegetation(root) {
 		if (s.glow) Object.assign(opts, { emissive: 0xffffff, emissiveIntensity: 0.0 });
 		if (s.glowSoft) Object.assign(opts, { emissive: 0x3a7090, roughness: 0.25, metalness: 0.1 });
 		const mat = swayMaterial(new THREE.MeshStandardMaterial(opts));
+		if (soft) mat.defines = { MATTE: 1 }; // foliage is matte: no bright rims of specular on the soft crown edges
 		if (s.glow) { mat.emissiveMap = null; glowMats.push(mat); mat.onBeforeCompile = ((ob) => (sh) => { ob(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;'); })(mat.onBeforeCompile); }
+		if (soft && !s.geo.index) s.geo = mergeVertices(s.geo, 1e-3); // smooth crowns share their vertices: index them (far fewer vertices to shade)
 		const im = new THREE.InstancedMesh(s.geo, mat, s.n);
 		let count = 0, tries = 0;
 		while (count < s.n && tries < s.n * 14) {
