@@ -9,11 +9,12 @@ import { Water } from 'three/addons/objects/Water.js';
 import {
 	buildWorld, getHeight, resolveCollision, updateWorld, inZone, slopeY, rng, smoothstep,
 	VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, TOWERS, CAVES, fires, MATS, WORLD_SIZE, HALF, BIOMES, biomeWeights, biomeAt, setNightGlow,
-	PLATEAU, PLATEAU_BITS, inPlateau, cragTop, WARDEN,
+	PLATEAU, PLATEAU_BITS, inPlateau, cragTop, WARDEN, TERRAIN,
 } from './world.js';
 import { Particles, Sfx, FloatText } from './fx.js';
 import { Ultrahand } from './ultrahand.js';
 import { CREATURES, startCrumble, updateCrumble } from './creatures.js';
+import { PAINT, rim, makeGrass, textureAverage } from './look.js';
 
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
@@ -268,7 +269,15 @@ function prepHuman(A) {
 		{ t: 0, pose: {} },
 		{ t: 0.3, pose: { ...arms([['z', 168], ['x', -8]], [['z', -168], ['x', -8]]), LowerArmL: [['z', -12]], LowerArmR: [['z', 12]], UpperLegL: L(-12), UpperLegR: L(6), LowerLegL: L(25), LowerLegR: L(12) } },
 	]);
-	A.clips.push(jump, sitting, dance, glide);
+	// climb: hand over hand. One arm reaches high while the other pulls down to the chest, and the opposite knee steps up
+	const reachL = { UpperArmL: [['z', 150], ['x', -15]], LowerArmL: [['z', -20]], UpperArmR: [['x', -35], ['z', -20]], LowerArmR: L(-75),
+		UpperLegR: L(-55), LowerLegR: L(75), UpperLegL: L(8), LowerLegL: L(12), Torso: [['y', 8], ['x', 6]], Head: L(-14) };
+	const reachR = { UpperArmR: [['z', -150], ['x', -15]], LowerArmR: [['z', 20]], UpperArmL: [['x', -35], ['z', 20]], LowerArmL: L(-75),
+		UpperLegL: L(-55), LowerLegL: L(75), UpperLegR: L(8), LowerLegR: L(12), Torso: [['y', -8], ['x', 6]], Head: L(-14) };
+	const climb = poseClip(base, 'climb', [
+		{ t: 0, pose: reachL, dy: -0.03 }, { t: 0.5, pose: reachR, dy: -0.03 }, { t: 1, pose: reachL, dy: -0.03 },
+	], true);
+	A.clips.push(jump, sitting, dance, glide, climb);
 }
 // a group modelled in character space (metres above the feet, facing +Z) is pinned to a bone with pinToBone();
 // heads and hats use the measured head box so they fit any of the people
@@ -295,7 +304,7 @@ function setShadow(c, on) { if (c.shadow === on) return; c.shadow = on; for (con
 function removeCharacter(c) { scene.remove(c.root); for (const m of c.mats) m.dispose(); }
 
 // ============================================================== world
-let world, water;
+let world, water, grass = null;
 
 // ============================================================== game state
 const keys = {};
@@ -887,7 +896,7 @@ function updatePlayer(dt) {
 	else if (P.hop) { /* hop already playing */ }
 	else if (P.charge) P.anim.play('idle', { fade: 0.1 });
 	else if (P.gliding) P.anim.play('glide', { once: true, fade: 0.15 });
-	else if (P.climbing) P.anim.play('walking', { ts: 1.6, fade: 0.15 });
+	else if (P.climbing) P.anim.play(P.anim.get('climb') ? 'climb' : 'walking', { ts: 1.4 * (1 + 0.2 * effectCount('climb')), fade: 0.15 });
 	else if (P.sliding) P.anim.play('idle', { fade: 0.2 });
 	else if (!P.onGround) { if (P.anim.name !== 'jump' && P.vy < -6) P.anim.play('jump', { once: true, ts: 0.6 }); }
 	else if (P.dashT > 0) P.anim.play('running', { ts: 2, fade: 0.08 });
@@ -2837,6 +2846,7 @@ function spawnEnemy(type, x, z, opts = {}) {
 	if (type === 'colossus') { e.name = COLOSSI[opts.variant].name; }
 	c.root.position.set(x, e.y, z);
 	if (c.proc) { c.anim.e = e; if (T.init) T.init(e, opts); }
+	else for (const m of c.mats) rim(m, 0.8);
 	c.anim.play('idle'); c.anim.cur.time = Math.random() * 2;
 	if (opts.camp) opts.camp.enemies.push(e);
 	enemies.push(e);
@@ -4423,6 +4433,7 @@ async function init() {
 	$('loadtxt').textContent = 'Generating Emberfall Isle…';
 	await new Promise(r => setTimeout(r, 30));
 	world = buildWorld(scene, grassTex);
+	if (PAINT) grass = makeGrass(scene, TERRAIN, textureAverage(grassTex));
 	buildWeather();
 	UH = new Ultrahand(scene); UH.populate(); UH.rebuildPatch(VILLAGES[0].x, VILLAGES[0].z);
 	buildWeaponIcons();
@@ -4494,14 +4505,15 @@ function frame(now) {
 		updateProjectiles(edt); updateShockwaves(edt); updateHazards(edt); updatePickups(wdt); updateGroundWeapons(wdt); updateLock(dt); updateForage(wdt); updateTemperature(wdt); updateBuffs(wdt); updatePuzzle(wdt); updateTowers(wdt);
 		if ((revealT -= dt) <= 0 && !P.cave) { revealT = 0.5; reveal(P.pos.x, P.pos.z, 75); }
 		updatePatrols(wdt); updateTutorial(wdt); updateDay(wdt); updateFires(wdt); updateProps(wdt);
-		particles.update(wdt); dust.update(wdt); updateWorld(clock); updateWeather(dt); updateGolem(dt);
+		particles.update(wdt); dust.update(wdt); updateWorld(clock);
+		if (grass) { grass.mesh.visible = !P.cave; grass.update(clock, P.pos.x, P.pos.z, P.pos); } updateWeather(dt); updateGolem(dt);
 		updateInteract(); updateZone(); updateQuestUI();
 		saveTimer -= dt; if (saveTimer <= 0) { saveTimer = 45; saveGame(true); }
 		if ((birdSfxT -= dt) <= 0) { birdSfxT = rand(2, 7); if (!isNight) sfx.bird(); }
 	} else if (invOpen) { // the hero poses for the inventory screen
 		P.anim.play('idle', { fade: 0.25 }); P.anim.update(dt); P.pivot.rotation.set(0, 0, 0); updateGauntlet(dt); particles.update(dt);
 	} else if (!running) {
-		clock += dt; updateDay(dt * 0.2); updateBirds(dt); updateNPCs(dt); updateHorses(dt); updateFires(dt); updateProps(dt); particles.update(dt); updateWorld(clock); updateWeather(dt);
+		clock += dt; updateDay(dt * 0.2); updateBirds(dt); if (grass) grass.update(clock, camera.position.x, camera.position.z, P.pos); updateNPCs(dt); updateHorses(dt); updateFires(dt); updateProps(dt); particles.update(dt); updateWorld(clock); updateWeather(dt);
 	}
 	if (running) {
 		const lp = P.pos;
@@ -4547,4 +4559,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };

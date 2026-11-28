@@ -1,6 +1,7 @@
 // World generation: terrain (ImprovedNoise, as in threejs.org webgl_geometry_terrain),
 // villages, bandit camps, the Iron Fortress, shrines, chests, forests and collisions.
 import * as THREE from 'three';
+import { PAINT, puff } from './look.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -158,6 +159,7 @@ export function inZone(x, z, pad = 0) {
 	return null;
 }
 
+export const TERRAIN = {};
 function buildTerrain(grassTex) {
 	const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, SEG, SEG);
 	geo.rotateX(-Math.PI / 2);
@@ -202,6 +204,7 @@ function buildTerrain(grassTex) {
 		col[i * 4] = c.r; col[i * 4 + 1] = c.g; col[i * 4 + 2] = c.b; col[i * 4 + 3] = mask;
 	}
 	geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+	Object.assign(TERRAIN, { heights: HEIGHTS, colors: col, S1, SEG, CELL, HALF });
 	grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
 	grassTex.repeat.set(260, 260);
 	grassTex.colorSpace = THREE.SRGBColorSpace;
@@ -631,26 +634,34 @@ function pickWardenSite() {
 }
 function buildVegetation(root) {
 	const R = rng(4242);
+	const RS = PAINT ? 10 : 7; // round, softly lit tiers in the painterly look
+	const tier = (r, h, y, c) => puff(colored(new THREE.ConeGeometry(r, h, RS).translate(0, y, 0), c), 0, y - h * 0.55, 0, h * 0.9, { bend: 0.55, dark: 0.55, light: 1.15 });
 	const pineParts = (c1, c2, c3) => [
 		colored(new THREE.CylinderGeometry(0.22, 0.32, 2, 6).translate(0, 1, 0), 0x5a3d26),
-		colored(new THREE.ConeGeometry(2.1, 3.2, 7).translate(0, 3.0, 0), c1),
-		colored(new THREE.ConeGeometry(1.65, 2.7, 7).translate(0, 4.4, 0), c2),
-		colored(new THREE.ConeGeometry(1.1, 2.1, 7).translate(0, 5.7, 0), c3),
+		tier(2.1, 3.2, 3.0, c1), tier(1.65, 2.7, 4.4, c2), tier(1.1, 2.1, 5.7, c3),
 	];
 	const pine = mergeGeometries(pineParts(0x2f5d34, 0x356b3a, 0x3d7a42));
 	const snowPine = mergeGeometries([...pineParts(0x2a4d3a, 0x2f5640, 0x355f46),
 		colored(new THREE.ConeGeometry(1.75, 0.9, 7).translate(0, 4.1, 0), 0xf2f6fb),
 		colored(new THREE.ConeGeometry(1.3, 0.8, 7).translate(0, 5.3, 0), 0xf2f6fb),
 		colored(new THREE.ConeGeometry(0.75, 1.0, 7).translate(0, 6.45, 0), 0xf8fbff)]);
+	// broadleaf crowns: in the painterly look, a clump of round puffs lit as one soft ball, darker underneath
+	const blob = (r, x, y, z, c, seed) => {
+		const g = new THREE.IcosahedronGeometry(r, PAINT ? 1 : 0), p = g.attributes.position;
+		if (PAINT) for (let i = 0; i < p.count; i++) { const k = 1 + (Math.sin(p.getX(i) * 3.1 + seed) * Math.sin(p.getY(i) * 2.7 + seed * 1.7) * Math.sin(p.getZ(i) * 2.9)) * 0.12; p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); }
+		return colored(g.translate(x, y, z), c);
+	};
 	const oakOf = (c1, c2, c3) => mergeGeometries([
 		colored(new THREE.CylinderGeometry(0.25, 0.4, 3, 6).translate(0, 1.5, 0), 0x5e4128),
-		colored(new THREE.IcosahedronGeometry(2.2, 0).translate(0, 4.2, 0), c1),
-		colored(new THREE.IcosahedronGeometry(1.6, 0).translate(1.1, 3.6, 0.6), c2),
-		colored(new THREE.IcosahedronGeometry(1.5, 0).translate(-1.0, 3.8, -0.5), c3),
+		...(PAINT ? [blob(2.1, 0, 4.5, 0, c1, 1), blob(1.55, 1.3, 3.9, 0.7, c2, 2), blob(1.5, -1.2, 4.0, -0.6, c3, 3), blob(1.35, 0.2, 5.5, -0.3, c2, 4), blob(1.25, -0.5, 3.7, 1.15, c1, 5), blob(1.2, 0.6, 3.8, -1.2, c3, 6)]
+			.map(g => puff(g, 0, 4.4, 0, 2.6))
+			: [blob(2.2, 0, 4.2, 0, c1), blob(1.6, 1.1, 3.6, 0.6, c2), blob(1.5, -1.0, 3.8, -0.5, c3)]),
 	]);
 	const oak = oakOf(0x4f8a35, 0x5c9a3c, 0x467d30);
-	const bush = colored(new THREE.IcosahedronGeometry(0.9, 0).scale(1, 0.75, 1).translate(0, 0.45, 0), 0x4c8a34);
-	const autumnBush = colored(new THREE.IcosahedronGeometry(0.9, 0).scale(1, 0.75, 1).translate(0, 0.45, 0), 0xc8642a);
+	const bushOf = (c) => PAINT ? puff(mergeGeometries([blob(0.75, 0, 0.5, 0, c, 7), blob(0.55, 0.5, 0.4, 0.2, c, 8), blob(0.5, -0.45, 0.38, -0.2, c, 9)]), 0, 0.3, 0, 0.8)
+		: colored(new THREE.IcosahedronGeometry(0.9, 0).scale(1, 0.75, 1).translate(0, 0.45, 0), c);
+	const bush = bushOf(0x4c8a34);
+	const autumnBush = bushOf(0xc8642a);
 	const rockG = colored(new THREE.DodecahedronGeometry(1, 0), 0x8f8a84);
 	const flower = mergeGeometries([
 		colored(new THREE.ConeGeometry(0.05, 0.6, 3).translate(0, 0.3, 0), 0x3f7a2a),
@@ -675,7 +686,7 @@ function buildVegetation(root) {
 	// swamp
 	const willow = mergeGeometries([
 		colored(new THREE.CylinderGeometry(0.3, 0.55, 3.6, 6).translate(0, 1.8, 0), 0x3d3324),
-		colored(new THREE.IcosahedronGeometry(2.4, 0).scale(1.2, 0.6, 1.2).translate(0, 4.4, 0), 0x4a5e2c),
+		puff(colored(new THREE.IcosahedronGeometry(2.4, PAINT ? 1 : 0).scale(1.2, 0.6, 1.2).translate(0, 4.4, 0), 0x4a5e2c), 0, 4.0, 0, 2.2),
 		...[0, 1, 2, 3, 4, 5].map(i => colored(new THREE.ConeGeometry(0.75, 3.2, 5).rotateX(Math.PI).translate(Math.cos(i * 1.05) * 2.1, 2.9, Math.sin(i * 1.05) * 2.1), 0x56702f))]);
 	const reeds = mergeGeometries([0, 1, 2, 3, 4, 5, 6].map(i => colored(new THREE.ConeGeometry(0.05, 1.6 + (i % 3) * 0.4, 3)
 		.translate(Math.cos(i * 2.4) * 0.35, 0.8, Math.sin(i * 2.4) * 0.35), i % 3 ? 0x6f8a3a : 0x8a7a40)));
@@ -731,7 +742,8 @@ function buildVegetation(root) {
 	const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
 	const pickBiome = (x, z) => { const w = biomeWeights(x, z); let r = R(); for (let i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return BIOMES[i].id; } return 'meadow'; };
 	for (const s of specs) {
-		const opts = { vertexColors: true, flatShading: true, roughness: 0.9 };
+		const soft = PAINT && [pine, snowPine, oak, bush, autumnBush, willow].includes(s.geo) || (PAINT && s.where[0] === 'autumn' && s.shadow);
+		const opts = { vertexColors: true, flatShading: !soft, roughness: 0.9 };
 		if (s.glow) Object.assign(opts, { emissive: 0xffffff, emissiveIntensity: 0.0 });
 		if (s.glowSoft) Object.assign(opts, { emissive: 0x3a7090, roughness: 0.25, metalness: 0.1 });
 		const mat = swayMaterial(new THREE.MeshStandardMaterial(opts));

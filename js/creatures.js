@@ -7,6 +7,7 @@
 // and anim is a ProcAnim: play(name) picks the gait, update(dt) runs the creature's pose function, which also reads
 // the enemy's current action (rig.e.action / rig.e.t) so attacks are posed by the same code that times them.
 import * as THREE from 'three';
+import { rim } from './look.js';
 
 const TAU = Math.PI * 2;
 const lerp = THREE.MathUtils.lerp;
@@ -43,7 +44,7 @@ export function rockGeo(r = 1, detail = 1, jag = 0.22, seed = 0) {
 }
 function kit() {
 	const mats = [], meshes = [];
-	const M = (color, o = {}) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, flatShading: true, ...o }); mats.push(m); return m; };
+	const M = (color, o = {}) => { const m = rim(new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, flatShading: true, ...o })); mats.push(m); return m; };
 	const add = (parent, geo, mat, x = 0, y = 0, z = 0, sx = 1, sy = sx, sz = sx) => {
 		const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz);
 		o.castShadow = true; parent.add(o); meshes.push(o); return o;
