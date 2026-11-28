@@ -1,7 +1,8 @@
 # Emberfall Isle
 
-A free-roam 3D brawler built with three.js. The hero, villagers, bandits and Warlord Vex are
-[Quaternius](https://quaternius.com)' Ultimate Modular Men & Women (CC0). The ember-brutes,
+A free-roam 3D brawler built with three.js. The hero and the villagers are golemfolk built in code
+on the hidden bones of [Quaternius](https://quaternius.com)' Ultimate Modular Men & Women (CC0); the
+bandits and Warlord Vex are those people as they are. The ember-brutes,
 colossi, horses and birds come from the [threejs.org examples](https://threejs.org/examples/).
 Every character is a `SkeletonUtils.clone()` of a loaded glTF.
 
@@ -107,9 +108,11 @@ Touch controls switch on by themselves on touch screens (add `?touch` to the URL
   pines, ice crystals, snowfall), Emberwood (autumn trees, falling leaves) and Cinderwaste
   (ash fields, obsidian spires, lava vents, drifting embers).
 - A day/night cycle with stars and flickering firelight. More bandit patrols come out at night.
-- 4 villages with houses, wells, market stalls, elders, merchants and wandering villagers. The villagers
-  are farmers, workers and townsfolk, re-dyed at random so no two look alike. Their hats are pinned to
-  head bones and sized to each head.
+- 4 villages with houses, wells, market stalls, elders, merchants and wandering villagers. Everyone is
+  golemfolk, the hero's own kind: `makeFolk()` builds each one from a random body (pot, bell, barrel,
+  column, round, block, stack), head, face (visor, eyes, three eyes, cyclops, grille, mask, lantern),
+  arms, stone, glow colour, trim, size and keepsake (moss, flowers, mantle, scarf, antenna, fins,
+  crest). Elders wear a mantle and a gold halo, and merchants carry a pack.
 - 6 bandit camps to liberate, scaling in difficulty.
 - **Warlord Vex**, the boss of the Iron Fortress. His attacks are projectile volleys, a charge,
   ground-slam shockwaves (jump over them) and calling in reinforcements.

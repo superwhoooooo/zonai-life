@@ -1,7 +1,7 @@
 // World generation: terrain (ImprovedNoise, as in threejs.org webgl_geometry_terrain),
 // villages, bandit camps, the Iron Fortress, shrines, chests, forests and collisions.
 import * as THREE from 'three';
-import { SOFT_TREES as PAINT, puff } from './look.js';
+import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook } from './look.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -219,6 +219,7 @@ function buildTerrain(grassTex) {
 			.replace('#include <map_fragment>', '#ifdef USE_MAP\n vec4 sampledDiffuseColor = texture2D( map, vMapUv );\n#endif')
 			.replace('#include <color_fragment>', '#if defined( USE_COLOR_ALPHA )\n diffuseColor.rgb *= mix( vColor.rgb, vColor.rgb * sampledDiffuseColor.rgb * 2.3, vColor.a );\n#endif');
 	};
+	terrainLook(mat);
 	const mesh = new THREE.Mesh(geo, mat);
 	mesh.receiveShadow = true;
 	return mesh;
@@ -272,6 +273,7 @@ export const MATS = {
 	metal: std(0x55595e, { metalness: 0.6, roughness: 0.5 }),
 	hay: std(0xd6b55a),
 };
+rockLook(MATS.stone); rockLook(MATS.darkStone);
 function box(w, h, d, m) { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.castShadow = o.receiveShadow = true; return o; }
 function cyl(rt, rb, h, m, seg = 8) { const o = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); o.castShadow = o.receiveShadow = true; return o; }
 
@@ -751,7 +753,8 @@ function buildVegetation(root) {
 		if (s.glow) Object.assign(opts, { emissive: 0xffffff, emissiveIntensity: 0.0 });
 		if (s.glowSoft) Object.assign(opts, { emissive: 0x3a7090, roughness: 0.25, metalness: 0.1 });
 		const mat = swayMaterial(new THREE.MeshStandardMaterial(opts));
-		if (soft) mat.defines = { MATTE: 1 }; // foliage is matte: no bright rims of specular on the soft crown edges
+		if (soft) { mat.defines = { MATTE: 1 }; foliageLook(mat, s.geo === pine || s.geo === snowPine ? 1.5 : 0.95); } // foliage is matte: no bright rims of specular on the soft crown edges
+		if (s.rock || s.geo === mesa) rockLook(mat, s.geo === rockG);
 		if (s.glow) { mat.emissiveMap = null; glowMats.push(mat); mat.onBeforeCompile = ((ob) => (sh) => { ob(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;'); })(mat.onBeforeCompile); }
 		if (soft && !s.geo.index) s.geo = mergeVertices(s.geo, 1e-3); // smooth crowns share their vertices: index them (far fewer vertices to shade)
 		const im = new THREE.InstancedMesh(s.geo, mat, s.n);

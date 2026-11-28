@@ -119,6 +119,7 @@ export function makeGrass(scene, T, texAvg) {
 		Object.assign(sh.uniforms, U);
 		sh.vertexShader = `uniform sampler2D uHeight; uniform sampler2D uCol; uniform sampler2D uKind; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uTexAvg; uniform vec3 uWorld;
 attribute vec2 aOff; attribute vec4 aRnd; varying vec3 vGrass;
+${SURF ? NOISE_GLSL : ''}
 float hAt( vec2 p ) {
 	vec2 f = ( p + uWorld.x ) / uWorld.y; ivec2 i = ivec2( floor( f ) ); vec2 t = f - vec2( i );
 	i = clamp( i, ivec2( 0 ), ivec2( int( uWorld.z ) - 1 ) );
@@ -156,7 +157,7 @@ float hAt( vec2 p ) {
 	vec3 objectNormal = normalize( vec3( bend.x * 0.4, 1.0, bend.y * 0.4 ) );
 	vec3 ground = tc.rgb * mix( vec3( 1.0 ), uTexAvg * 2.3, tc.a );
 	float gy = position.y, gv = 0.85 + aRnd.y * 0.3;
-	vec3 meadowC = ground * mix( 0.72, 1.16, gy );
+	vec3 meadowC = ground * mix( 0.72, 1.16, gy )${SURF ? ' * mix( vec3( 1.0 ), meadowPatch( w ), tc.a * 0.85 )' : ''};
 	vec3 autumnC = mix( vec3( 0.26, 0.12, 0.03 ), mix( vec3( 0.78, 0.47, 0.1 ), vec3( 0.7, 0.2, 0.05 ), r5 * r5 ), gy ) * gv;
 	vec3 frostC = mix( vec3( 0.42, 0.52, 0.48 ), vec3( 1.0, 1.02, 1.06 ), smoothstep( 0.0, 0.6, gy ) ) * gv;
 	vec3 fenC = mix( vec3( 0.035, 0.05, 0.018 ), vec3( 0.2, 0.26, 0.07 ), gy ) * gv;
@@ -209,4 +210,119 @@ export function puff(geo, cx, cy, cz, R, { bend = 0.8, dark = 0.6, light = 1.12 
 		if (c) { const k = THREE.MathUtils.lerp(dark, light, THREE.MathUtils.smoothstep(p.getY(i), cy - R, cy + R)); c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k); }
 	}
 	return geo;
+}
+
+// ============================================================== painted surfaces (all procedural, no image files)
+// ?plain turns these off (the earlier painterly look without surface detail).
+export const SURF = PAINT && !new URLSearchParams(location.search).has('plain');
+// shared value noise. pFbm on (xz * 0.025) is also used by the grass blades, so the blades match the ground patches.
+export const NOISE_GLSL = `
+float pHash( vec3 p ) { p = fract( p * 0.3183099 + 0.1 ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
+vec3 pHash3( vec3 p ) { return vec3( pHash( p ), pHash( p + 17.31 ), pHash( p + 41.73 ) ); }
+float pNoise( vec3 x ) {
+	vec3 i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f );
+	return mix( mix( mix( pHash( i ), pHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( pHash( i + vec3( 0, 1, 0 ) ), pHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
+		mix( mix( pHash( i + vec3( 0, 0, 1 ) ), pHash( i + vec3( 1, 0, 1 ) ), f.x ), mix( pHash( i + vec3( 0, 1, 1 ) ), pHash( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z );
+}
+float pFbm( vec3 p ) { return pNoise( p ) * 0.5 + pNoise( p * 2.03 + 3.1 ) * 0.3 + pNoise( p * 4.1 + 7.7 ) * 0.2; }
+// big painted colour patches across grassland: warm yellow-green and cool blue-green
+vec3 meadowPatch( vec2 xz ) { float m = pFbm( vec3( xz * 0.025, 1.3 ) ); return mix( vec3( 0.84, 0.97, 1.02 ), vec3( 1.13, 1.07, 0.74 ), smoothstep( 0.32, 0.68, m ) ); }
+`;
+const chain = (mat, tag, fn) => {
+	const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey() + (prev ? prev.toString().length : 0);
+	mat.onBeforeCompile = (sh, r) => { if (prev) prev.call(mat, sh, r); fn(sh); };
+	mat.customProgramCacheKey = () => prevKey + '|' + tag;
+	mat.needsUpdate = true;
+	return mat;
+};
+// world position of each vertex (pre-sway, so patterns stay glued to the plant); instanced or not
+const WPOS_VERT = `#include <begin_vertex>
+#ifdef USE_INSTANCING
+	vSurfP = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;
+#else
+	vSurfP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+#endif`;
+const addWPos = (sh) => {
+	sh.vertexShader = 'varying vec3 vSurfP;\n' + sh.vertexShader.replace('#include <begin_vertex>', WPOS_VERT);
+	sh.fragmentShader = 'varying vec3 vSurfP;\n' + NOISE_GLSL + sh.fragmentShader;
+};
+
+// ---- leafy crowns: the crown breaks into clumps of leaves (3D cells ~0.5 m), each bulging toward the light on its
+// own, with shaded gaps between clumps; trunks (dark brown vertex colours) get vertical bark streaks instead.
+export function foliageLook(mat, scale = 0.95) {
+	if (!SURF) return mat;
+	return chain(mat, 'leafy' + scale, (sh) => {
+		addWPos(sh);
+		sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+	{
+		vec3 lc = vColor.rgb;
+		float leaf = max( step( lc.r, lc.g ), step( 0.13, lc.r ) ); // green, or bright (autumn, snow): not bark
+		vec3 cp = vSurfP * ${scale.toFixed(2)}, ip = floor( cp ), fp = fract( cp ), s0 = step( 0.5, fp ) - 1.0;
+		float d1 = 9.0, d2 = 9.0, cid = 0.0; vec3 nr = vec3( 0.0, 1.0, 0.0 );
+		for ( int k = 0; k < 2; k ++ ) for ( int j = 0; j < 2; j ++ ) for ( int i = 0; i < 2; i ++ ) {
+			vec3 o = s0 + vec3( float( i ), float( j ), float( k ) ), h = pHash3( ip + o ), r = o + 0.15 + h * 0.7 - fp;
+			float d = dot( r, r );
+			if ( d < d1 ) { d2 = d1; d1 = d; nr = r; cid = h.x; } else if ( d < d2 ) d2 = d;
+		}
+		vec3 bul = normalize( mat3( viewMatrix ) * normalize( - nr + vec3( 0.0, 0.5, 0.0 ) ) );
+		normal = normalize( mix( normal, bul, 0.5 * leaf ) );
+		float edge = smoothstep( 0.0, 0.45, sqrt( d2 ) - sqrt( d1 ) );
+		float speck = pNoise( vSurfP * ${(scale * 7).toFixed(2)} );
+		diffuseColor.rgb *= mix( 1.0, mix( 0.74, 1.0, edge ) * ( 0.9 + cid * 0.2 ) * ( 0.9 + speck * 0.2 ), leaf );
+		float st = pNoise( vec3( vSurfP.x * 7.0, vSurfP.y * 0.7, vSurfP.z * 7.0 ) );
+		diffuseColor.rgb *= mix( 1.0, 0.68 + st * 0.5, 1.0 - leaf );
+	}`);
+	});
+}
+
+// ---- stone: brushy mottling and faint layered streaks; with moss, upward faces grow a green cap
+export function rockLook(mat, moss = false) {
+	if (!SURF) return mat;
+	if (moss) mat.defines = { ...(mat.defines || {}), MOSS: 1 };
+	return chain(mat, 'rock' + (moss ? 'm' : ''), (sh) => {
+		addWPos(sh);
+		sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+	{
+		vec3 rn = normalize( cross( dFdx( vSurfP ), dFdy( vSurfP ) ) ); if ( dot( rn, cameraPosition - vSurfP ) < 0.0 ) rn = - rn;
+		float b = pFbm( vSurfP * 1.3 );
+		diffuseColor.rgb *= ( 0.8 + b * 0.38 ) * ( 0.92 + 0.1 * sin( vSurfP.y * 8.0 + pNoise( vSurfP * 0.9 ) * 6.0 ) );
+#ifdef MOSS
+		float moss = smoothstep( 0.4, 0.7, rn.y + ( pNoise( vSurfP * 2.2 ) - 0.5 ) * 0.55 );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.12, 0.24, 0.045 ) * ( 0.75 + b * 0.6 ), moss );
+#endif
+	}`);
+	});
+}
+
+// ---- terrain: big painted patches over grassland, brush texture everywhere, and layered cliffs with cracks
+export function terrainLook(mat) {
+	if (!SURF) return mat;
+	return chain(mat, 'terrain', (sh) => {
+		addWPos(sh);
+		sh.vertexShader = 'varying vec3 vSurfN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvSurfN = normalize( mat3( modelMatrix ) * objectNormal );');
+		sh.fragmentShader = 'varying vec3 vSurfN;\n' + sh.fragmentShader.replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
+	{
+		vec2 wp = vSurfP.xz;
+		float g = vColor.a; // how grassy the ground is
+		diffuseColor.rgb *= mix( vec3( 1.0 ), meadowPatch( wp ), g * 0.85 );
+		float b = pNoise( vec3( wp * 0.55, 7.0 ) ) * 0.6 + pNoise( vec3( wp * 2.2, 3.0 ) ) * 0.4;
+		diffuseColor.rgb *= 0.9 + b * 0.2;
+		// cliffs: horizontal rock layers, warped, each its own tone, a shaded foot and a light lip, plus vertical cracks
+		float ny = normalize( vSurfN ).y;
+		float cliff = smoothstep( 0.8, 0.66, ny + ( pNoise( vSurfP * 0.35 ) - 0.5 ) * 0.14 ) * smoothstep( -1.0, 1.0, vSurfP.y );
+		if ( cliff > 0.0 ) {
+			vec3 n3 = normalize( vSurfN );
+			vec2 tg = normalize( vec2( - n3.z, n3.x ) + 1e-4 ); // horizontal direction along the face
+			float band = vSurfP.y * 0.36 + pFbm( vec3( wp * 0.03, vSurfP.y * 0.015 ) ) * 3.0;
+			float layer = fract( band ), lid = floor( band ), tone = pHash( vec3( lid, 3.0, 1.0 ) );
+			float col = dot( wp, tg ) * ( 0.22 + tone * 0.12 ) + tone * 5.0 + pNoise( vSurfP * 0.4 ) * 0.6;
+			float bid = pHash( vec3( lid, floor( col ), 7.0 ) ), jf = fract( col );
+			vec3 rockC = mix( vec3( 0.27, 0.235, 0.2 ), vColor.rgb, 0.3 ) * ( 0.66 + tone * 0.34 + bid * 0.2 );
+			rockC *= mix( 0.8, 1.06, layer ) + smoothstep( 0.9, 1.0, layer ) * 0.12; // each layer is lit on top, shaded at its foot
+			rockC *= 1.0 - smoothstep( 0.07, 0.0, min( jf, 1.0 - jf ) ) * 0.28;     // vertical joints between blocks
+			rockC *= 0.88 + pFbm( vSurfP * 0.8 ) * 0.24;
+			diffuseColor.rgb = mix( diffuseColor.rgb, rockC, cliff );
+		}
+	}`);
+	});
 }

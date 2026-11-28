@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeSky } from './sky.js';
 import { Water } from 'three/addons/objects/Water.js';
 import {
@@ -416,12 +417,12 @@ function roundedBox(w, h, d, r, seg = 3) {
 }
 // style switch for comparing looks: ?golem=light, box, eyes, bouncy (several joined with commas)
 const GOLEM_STYLE = new Set((new URLSearchParams(location.search).get('golem') || '').split(','));
-function glyphTextures(kind) { // a carved stone face: speckled basalt, an inset border groove and zigzag glyph bands
+function glyphTextures(kind, tone) { // a carved stone face: speckled basalt, an inset border groove and zigzag glyph bands
 	const N = 256, cv = document.createElement('canvas'), em = document.createElement('canvas'); cv.width = cv.height = em.width = em.height = N;
 	const g = cv.getContext('2d'), e = em.getContext('2d');
-	const light = GOLEM_STYLE.has('light'); g.fillStyle = light ? '#b8a68a' : '#5b5f6b'; g.fillRect(0, 0, N, N); e.fillStyle = '#000'; e.fillRect(0, 0, N, N);
+	const light = GOLEM_STYLE.has('light'); g.fillStyle = tone ? tone[0] : light ? '#b8a68a' : '#5b5f6b'; g.fillRect(0, 0, N, N); e.fillStyle = '#000'; e.fillRect(0, 0, N, N);
 	for (let i = 0; i < 2600; i++) { const s = Math.random(); g.fillStyle = `rgba(${s > 0.5 ? '255,255,255' : '0,0,0'},${0.04 + Math.random() * 0.06})`; g.fillRect(Math.random() * N, Math.random() * N, 1 + Math.random() * 3, 1 + Math.random() * 3); }
-	const both = (fn) => { for (const [ctx, col, w] of [[g, light ? '#5c4a36' : '#2a2c33', 9], [e, '#fff', 4]]) { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath(); fn(ctx); ctx.stroke(); } };
+	const both = (fn) => { for (const [ctx, col, w] of [[g, tone ? tone[1] : light ? '#5c4a36' : '#2a2c33', 9], [e, '#fff', 4]]) { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath(); fn(ctx); ctx.stroke(); } };
 	both(c => c.rect(20, 20, N - 40, N - 40));
 	if (kind === 'glyph') {
 		for (const y of [92, 164]) both(c => { c.moveTo(40, y); for (let x = 40, k = 0; x <= N - 40; x += 22, k++) c.lineTo(x, y + (k % 2 ? -14 : 14)); });
@@ -764,6 +765,187 @@ function updateGolem(dt) {
 		}
 		m.geo.attributes.position.needsUpdate = true;
 	}
+}
+
+// ---- the isle's people are golemfolk, the hero's own kind: carved stone with light inside. Each one is
+// put together from a random body, head, face, arms, stone, glow, trim, size and keepsake, so no two
+// match. Like the hero, the parts ride the hidden bones of a person, so idle, walk and wave still drive
+// them. Each figure's parts are merged per bone and material to keep a village to a few draw calls.
+const FOLK = {
+	stone: [['#5b5f6b', '#2a2c33'], ['#b8a68a', '#5c4a36'], ['#6f7a5a', '#353d28'], ['#8a5a48', '#43271c'], ['#c9c4b8', '#6a645a'], ['#3e4250', '#1c1e26'], ['#7a6f8a', '#3a3346'], ['#9a8a6a', '#4a3e2a']],
+	glow: [0x37ff8c, 0xffb347, 0x4fd8ff, 0xb48cff, 0xff6fa8, 0xfff0a0, 0x9dff4f, 0x5affe0],
+	metal: [0xb8663a, 0xc9a04a, 0xaeb6c0, 0x8a6a3a, 0x5a8a7a, 0x7a4a6a],
+	cloth: [0x8a5a3a, 0x6b7a3a, 0x9a3a2a, 0x3a5a7a, 0x7a6a4a, 0x5a3a5a, 0xa8854a, 0x4a6a5a, 0xb0a080, 0x2f4a6a],
+	body: ['pot', 'column', 'round', 'block', 'stack', 'bell', 'barrel'],
+	head: ['dome', 'box', 'drum', 'orb', 'spire', 'wedge'],
+	face: ['visor', 'eyes', 'cyclops', 'grille', 'mask', 'lantern', 'triple'],
+	arms: ['stone', 'slim', 'mitt', 'claw'],
+	extra: ['moss', 'mantle', 'antenna', 'fins', 'scarf', 'none', 'crest', 'flowers'],
+};
+const folkCache = {};
+const once = (k, fn) => folkCache[k] ??= fn();
+function folkStone(kind, ti, glow, rx = 1) {
+	return once(`s${kind}${ti}${glow}${rx}`, () => {
+		const t = once(`t${kind}${ti}`, () => glyphTextures(kind, FOLK.stone[ti]));
+		const map = t.map.clone(), em = t.emissiveMap.clone(); map.repeat.set(rx, 1); em.repeat.set(rx, 1); map.wrapS = em.wrapS = THREE.RepeatWrapping; map.needsUpdate = em.needsUpdate = true;
+		return flowing(new THREE.MeshStandardMaterial({ map, emissiveMap: em, color: 0xffffff, emissive: glow, emissiveIntensity: 1.3, roughness: 0.85, metalness: 0.05 }), 2.4 + (ti % 3) * 0.6);
+	});
+}
+const folkGlow = (glow, k = 2.4) => once(`g${glow}${k}`, () => new THREE.MeshStandardMaterial({ color: new THREE.Color(glow).lerp(new THREE.Color(0xffffff), 0.6), emissive: glow, emissiveIntensity: k, roughness: 0.2 }));
+const folkHaze = (glow) => once(`h${glow}`, () => new THREE.MeshBasicMaterial({ color: glow, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+const folkMetal = (hex) => once(`m${hex}`, () => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.38, metalness: 0.85 }));
+const folkMatte = (hex, flat = false) => once(`c${hex}${flat}`, () => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.95, flatShading: flat }));
+const folkDark = () => once('dark', () => new THREE.MeshStandardMaterial({ color: 0x15161b, roughness: 0.9 }));
+
+function makeFolk(c, role) {
+	const F = fitOf(c), J = F.at, D = golemDims(F), R = Math.random, rnd = (a, b) => a + R() * (b - a);
+	for (const o of c.meshes) if (o.isSkinnedMesh) o.visible = false;
+	c.meshes = c.meshes.filter(o => !o.isSkinnedMesh);
+	// the recipe
+	const L = {
+		ti: Math.floor(R() * FOLK.stone.length), glow: pick(FOLK.glow), metal: pick(FOLK.metal), cloth: pick(FOLK.cloth),
+		body: pick(FOLK.body), head: pick(FOLK.head), face: pick(FOLK.face), arms: pick(FOLK.arms), extra: pick(FOLK.extra),
+		w: rnd(0.82, 1.18), hs: rnd(0.78, 1.12), size: rnd(0.62, 0.86),
+	};
+	if (role === 'elder') Object.assign(L, { body: pick(['bell', 'column', 'pot']), extra: 'mantle', glow: 0xfff0a0, metal: 0xc9a04a, size: 0.86, halo: true, hs: rnd(0.95, 1.1) });
+	if (role === 'merchant') Object.assign(L, { extra: 'pack', size: 0.8 });
+	const M = {
+		body: folkStone('glyph', L.ti, L.glow, L.body === 'block' ? 1 : 3), head: folkStone('lines', L.ti, L.glow, 2), plain: folkStone('plain', L.ti, L.glow),
+		metal: folkMetal(L.metal), orb: folkGlow(L.glow), lens: folkGlow(L.glow, 3.2), haze: folkHaze(L.glow), cloth: folkMatte(L.cloth, true), dark: folkDark(),
+	};
+	const parts = []; // [bone, geometry already moved into place, material]
+	const V = (x, y, z) => new THREE.Vector3(x, y, z), Y = V(0, 1, 0), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+	const add = (bone, geo, mat, pos, { rot, quat, scale } = {}) => {
+		if (rot) _q.setFromEuler(new THREE.Euler(...rot)); else if (quat) _q.copy(quat); else _q.identity();
+		_s.set(1, 1, 1); if (scale) typeof scale === 'number' ? _s.setScalar(scale) : _s.set(...scale);
+		_m.compose(pos || V(0, 0, 0), _q, _s); geo.applyMatrix4(_m); parts.push([bone, geo, mat]);
+	};
+	const orb = (bone, pos, r) => add(bone, new THREE.SphereGeometry(r, 10, 7), M.orb, pos);
+	const { bx, bz, b0, bh } = D, w = L.w, cx = bx, cz = bz;
+	// ---- body: every shape spans the pot's height, so heads and arms land in the same places
+	let top = b0 + bh, front = 0.27 * w; // where the head sits, and how far forward the chest is
+	const lathe = (prof, mat = M.body) => add('Abdomen', new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r * w, y * bh)), 12), mat, V(cx, b0, cz), { scale: [1, 1, 0.9] });
+	if (L.body === 'pot') lathe(GOLEM_PROFILE);
+	else if (L.body === 'bell') { lathe([[0, 0], [0.3, 0.01], [0.32, 0.07], [0.27, 0.3], [0.2, 0.62], [0.16, 0.88], [0.13, 1]]); front = 0.25 * w; }
+	else if (L.body === 'barrel') { lathe([[0, 0], [0.2, 0.02], [0.24, 0.12], [0.26, 0.5], [0.24, 0.88], [0.2, 0.98], [0.16, 1]]); front = 0.25 * w; }
+	else if (L.body === 'column') { add('Abdomen', new THREE.CylinderGeometry(0.16 * w, 0.19 * w, bh * 1.08, 10, 1), M.body, V(cx, b0 + bh * 0.54, cz)); top = b0 + bh * 1.08; front = 0.18 * w; }
+	else if (L.body === 'round') { add('Abdomen', new THREE.SphereGeometry(0.28 * w, 14, 10), M.body, V(cx, b0 + bh * 0.48, cz), { scale: [1, bh / (0.56 * w), 0.92] }); top = b0 + bh * 0.95; }
+	else if (L.body === 'block') { add('Abdomen', roundedBox(0.48 * w, bh * 0.88, 0.4 * w, 0.07), M.body, V(cx, b0 + bh * 0.5, cz)); top = b0 + bh * 0.94; front = 0.2 * w; }
+	else if (L.body === 'stack') {
+		add('Abdomen', new THREE.SphereGeometry(0.25 * w, 12, 9), M.body, V(cx, b0 + bh * 0.28, cz), { scale: [1, 0.8, 0.92] });
+		add('Abdomen', roundedBox(0.36 * w, bh * 0.42, 0.32 * w, 0.06), M.plain, V(cx, b0 + bh * 0.74, cz));
+		add('Abdomen', new THREE.TorusGeometry(0.15 * w, 0.02, 6, 18), M.orb, V(cx, b0 + bh * 0.5, cz), { rot: [Math.PI / 2, 0, 0] });
+		front = 0.18 * w;
+	}
+	if (/pot|bell|barrel/.test(L.body)) for (const y of [0.45, 0.88]) add('Abdomen', new THREE.TorusGeometry(D.potR(y) * w * (L.body === 'pot' ? 1 : 0.95), 0.014, 6, 20), M.metal, V(cx, b0 + y * bh, cz), { rot: [Math.PI / 2, 0, 0], scale: [1, 0.9, 1] });
+	// a glowing core on the chest: a lens, a slot or a diamond
+	const coreY = b0 + bh * 0.6, coreZ = cz + front * 0.9;
+	const core = Math.floor(R() * 3);
+	if (core === 0) { add('Abdomen', new THREE.TorusGeometry(0.045, 0.014, 8, 20), M.metal, V(cx, coreY, coreZ)); add('Abdomen', new THREE.CircleGeometry(0.036, 18), M.lens, V(cx, coreY, coreZ + 0.004)); }
+	else if (core === 1) add('Abdomen', roundedBox(0.02, 0.11, 0.02, 0.008), M.lens, V(cx, coreY, coreZ));
+	else add('Abdomen', new THREE.CircleGeometry(0.04, 4), M.lens, V(cx, coreY, coreZ + 0.004));
+	// hover: a ring under the body and a soft cone of light
+	add('Abdomen', new THREE.TorusGeometry(0.08 * w, 0.013, 6, 18), M.orb, V(cx, b0 - 0.04, cz), { rot: [Math.PI / 2, 0, 0] });
+	add('Abdomen', new THREE.ConeGeometry(0.12 * w, 0.24, 14, 1, true), M.haze, V(cx, b0 - 0.16, cz));
+
+	// ---- head
+	const hr = 0.2 * L.hs, hc = V(D.hc.x, top + 0.03, D.hc.z);
+	orb('Neck', V(J.Neck.x, top + 0.01, J.Neck.z - 0.01), 0.04);
+	let fy = hc.y + hr * 0.45, fz = hc.z + hr * 0.92, crown = hc.y + hr; // face centre, face front, top of head
+	if (L.head === 'dome') {
+		add('Head', new THREE.SphereGeometry(hr, 12, 8, 0, TAU, 0, Math.PI / 2), M.head, hc.clone().add(V(0, 0.04, 0)), { scale: [1, 0.85, 0.94] });
+		add('Head', new THREE.CylinderGeometry(hr, hr * 0.85, 0.08, 12), M.plain, hc.clone().add(V(0, 0.0, 0)), { scale: [1, 1, 0.94] });
+		fy = hc.y + 0.08; fz = hc.z + hr * 0.9; crown = hc.y + 0.04 + hr * 0.85;
+	} else if (L.head === 'box') {
+		add('Head', roundedBox(hr * 1.8, hr * 1.25, hr * 1.6, 0.04), M.head, hc.clone().add(V(0, hr * 0.6, 0)));
+		fy = hc.y + hr * 0.62; fz = hc.z + hr * 0.8; crown = hc.y + hr * 1.22;
+	} else if (L.head === 'drum') {
+		add('Head', new THREE.CylinderGeometry(hr * 0.85, hr * 0.95, hr * 1.3, 12), M.head, hc.clone().add(V(0, hr * 0.62, 0)));
+		add('Head', new THREE.TorusGeometry(hr * 0.86, 0.014, 6, 20), M.metal, hc.clone().add(V(0, hr * 1.25, 0)), { rot: [Math.PI / 2, 0, 0] });
+		fy = hc.y + hr * 0.6; fz = hc.z + hr * 0.9; crown = hc.y + hr * 1.27;
+	} else if (L.head === 'orb') {
+		add('Head', new THREE.SphereGeometry(hr * 0.9, 14, 10), M.head, hc.clone().add(V(0, hr * 0.75, 0)));
+		fy = hc.y + hr * 0.78; fz = hc.z + hr * 0.88; crown = hc.y + hr * 1.65;
+	} else if (L.head === 'spire') {
+		add('Head', new THREE.CylinderGeometry(hr * 0.9, hr * 0.9, hr * 0.8, 12), M.head, hc.clone().add(V(0, hr * 0.4, 0)));
+		add('Head', new THREE.ConeGeometry(hr * 0.95, hr * 1.5, 12), M.plain, hc.clone().add(V(0, hr * 1.55, 0)));
+		fy = hc.y + hr * 0.42; fz = hc.z + hr * 0.9; crown = hc.y + hr * 2.3;
+	} else { // wedge: a block that leans forward like a brow
+		add('Head', roundedBox(hr * 1.7, hr * 1.1, hr * 1.5, 0.04), M.head, hc.clone().add(V(0, hr * 0.55, 0)));
+		add('Head', roundedBox(hr * 1.85, hr * 0.32, hr * 0.7, 0.03), M.plain, hc.clone().add(V(0, hr * 1.05, hr * 0.55)), { rot: [0.25, 0, 0] });
+		fy = hc.y + hr * 0.5; fz = hc.z + hr * 0.75; crown = hc.y + hr * 1.2;
+	}
+	// ---- face
+	const F0 = (dx, dy, dz = 0) => V(hc.x + dx, fy + dy, fz + dz);
+	if (L.face === 'visor') add('Head', roundedBox(hr * 1.15, 0.03, 0.03, 0.012), M.lens, F0(0, 0, 0.004));
+	else if (L.face === 'eyes' || L.face === 'triple') {
+		const xs = L.face === 'eyes' ? [-1, 1].map(s => s * hr * 0.34) : [-hr * 0.42, 0, hr * 0.42], r = L.face === 'eyes' ? 0.03 : 0.022;
+		for (const x of xs) { add('Head', new THREE.TorusGeometry(r + 0.008, 0.008, 6, 14), M.metal, F0(x, 0.01)); add('Head', new THREE.CircleGeometry(r, 14), M.lens, F0(x, 0.01, 0.003)); }
+	} else if (L.face === 'cyclops') {
+		add('Head', new THREE.TorusGeometry(0.058, 0.014, 8, 20), M.metal, F0(0, 0.01)); add('Head', new THREE.CircleGeometry(0.05, 20), M.dark, F0(0, 0.01, 0.002));
+		add('Head', new THREE.CircleGeometry(0.026, 16), M.lens, F0(0, 0.01, 0.005));
+	} else if (L.face === 'grille') for (let i = 0; i < 3; i++) add('Head', roundedBox(hr * (0.9 - i * 0.18), 0.016, 0.02, 0.006), M.lens, F0(0, 0.025 - i * 0.03, 0.004));
+	else if (L.face === 'mask') {
+		add('Head', roundedBox(hr * 1.2, hr * 0.95, 0.03, 0.012), M.metal, F0(0, -0.005, 0.008));
+		for (const s of [-1, 1]) add('Head', roundedBox(0.05, 0.014, 0.012, 0.005), M.lens, F0(s * hr * 0.28, 0.025, 0.026), { rot: [0, 0, s * 0.25] });
+		add('Head', new THREE.CircleGeometry(0.02, 3), M.lens, F0(0, -0.04, 0.025), { rot: [0, 0, -Math.PI / 2] });
+	} else { // lantern: a dark window with a light hanging inside
+		add('Head', new THREE.CircleGeometry(hr * 0.42, 6), M.dark, F0(0, 0, 0.003));
+		add('Head', new THREE.TorusGeometry(hr * 0.42, 0.012, 6, 6), M.metal, F0(0, 0, 0.004));
+		add('Head', new THREE.SphereGeometry(0.032, 10, 7), M.lens, F0(0, 0, -0.01));
+	}
+	// ---- arms: a shoulder stone, a glowing elbow, a forearm and a hand
+	for (const s of ['L', 'R']) {
+		const sg = s === 'L' ? 1 : -1, ao = V(sg * (0.1 + 0.06 * w), -0.06, 0), va = (n) => J[n].clone().add(ao);
+		const A = va('LowerArm' + s), B = va('Wrist' + s), d = B.clone().sub(A), q = new THREE.Quaternion().setFromUnitVectors(Y, d.clone().normalize());
+		const hand = va('Wrist' + s).lerp(va('Middle3' + s), 0.6), hq = new THREE.Quaternion().setFromUnitVectors(Y, va('Middle3' + s).sub(va('Wrist' + s)).normalize());
+		if (L.arms === 'slim') {
+			orb('UpperArm' + s, va('UpperArm' + s), 0.05);
+			add('UpperArm' + s, new THREE.CylinderGeometry(0.03, 0.035, va('UpperArm' + s).distanceTo(A) * 0.8, 8), M.plain, va('UpperArm' + s).lerp(A, 0.5), { quat: new THREE.Quaternion().setFromUnitVectors(Y, A.clone().sub(va('UpperArm' + s)).normalize()) });
+			orb('LowerArm' + s, A, 0.03);
+			add('LowerArm' + s, new THREE.CylinderGeometry(0.035, 0.028, d.length() * 0.85, 8), M.plain, A.clone().lerp(B, 0.5), { quat: q });
+			add('Wrist' + s, new THREE.SphereGeometry(0.045, 10, 8), M.plain, hand);
+		} else {
+			const big = L.arms === 'mitt' ? 1.35 : 1;
+			add('UpperArm' + s, roundedBox(0.12 * w, 0.1, 0.12, 0.035), M.plain, va('UpperArm' + s).add(V(0, -0.02, 0)), { rot: [0, 0, -sg * 0.3] });
+			orb('LowerArm' + s, A, 0.03);
+			add('LowerArm' + s, roundedBox(0.11, d.length() * 0.6, 0.11, 0.03), M.plain, A.clone().lerp(B, 0.55), { quat: q });
+			add('LowerArm' + s, roundedBox(0.125, 0.022, 0.125, 0.008), M.metal, A.clone().lerp(B, 0.82), { quat: q });
+			if (L.arms === 'claw') { // three stone fingers round a glowing palm
+				add('Wrist' + s, new THREE.SphereGeometry(0.03, 8, 6), M.orb, hand.clone().sub(V(0, -0.02, 0)));
+				for (let k = 0; k < 3; k++) { const a = (k - 1) * 0.6; add('Wrist' + s, new THREE.ConeGeometry(0.02, 0.09, 6), M.plain, hand.clone().add(V(Math.sin(a) * 0.03, -0.04, Math.cos(a) * 0.03)), { quat: hq.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI, 0, a * 0.4))) }); }
+			} else add('Wrist' + s, roundedBox(0.1 * big, 0.09 * big, 0.1 * big, 0.03), M.plain, hand, { quat: hq });
+		}
+	}
+	// ---- keepsakes
+	const leafy = folkMatte(0x4f7a2a, true);
+	const tuft = (bone, pos, r) => add(bone, new THREE.IcosahedronGeometry(r, 0), leafy, pos, { scale: [1, 0.55, 1], rot: [0, R() * 3, 0] });
+	if (L.extra === 'moss') { tuft('Head', V(hc.x + 0.05, crown - 0.01, hc.z), 0.07); tuft('UpperArmL', J.UpperArmL.clone().add(V(0.2, -0.0, 0)), 0.06); tuft('Abdomen', V(cx - 0.12 * w, b0 + bh * 0.85, cz + 0.08), 0.06); }
+	else if (L.extra === 'flowers') { for (let k = 0; k < 4; k++) { const a = k * 1.7, p = V(hc.x + Math.sin(a) * hr * 0.5, crown - 0.01, hc.z + Math.cos(a) * hr * 0.4); add('Head', new THREE.IcosahedronGeometry(0.025, 0), folkMatte(pick([0xff8ab0, 0xfff07a, 0xffffff, 0xb08aff])), p); } tuft('Head', V(hc.x, crown - 0.02, hc.z), 0.06); }
+	else if (L.extra === 'antenna') { add('Head', new THREE.CylinderGeometry(0.008, 0.012, 0.16, 6), M.metal, V(hc.x + hr * 0.3, crown + 0.07, hc.z)); orb('Head', V(hc.x + hr * 0.3, crown + 0.16, hc.z), 0.024); }
+	else if (L.extra === 'fins') for (const s of [-1, 1]) add('Head', roundedBox(0.025, hr * 0.9, hr * 0.8, 0.01), M.plain, V(hc.x + s * hr * 0.98, fy + 0.02, hc.z - 0.02), { rot: [0.3, 0, s * -0.2] });
+	else if (L.extra === 'crest') add('Head', roundedBox(0.03, hr * 0.5, hr * 1.4, 0.012), M.metal, V(hc.x, crown + hr * 0.15, hc.z));
+	else if (L.extra === 'mantle') { add('Abdomen', new THREE.CylinderGeometry(0.15 * w, 0.31 * w, 0.2, 12, 1, true), M.cloth, V(cx, top - 0.1, cz), { scale: [1, 1, 0.92] }); add('Abdomen', new THREE.TorusGeometry(0.16 * w, 0.025, 6, 16), M.cloth, V(cx, top - 0.01, cz), { rot: [Math.PI / 2, 0, 0] }); }
+	else if (L.extra === 'scarf') { add('Abdomen', new THREE.TorusGeometry(0.15 * w, 0.035, 6, 16), M.cloth, V(cx, top - 0.03, cz), { rot: [Math.PI / 2, 0, 0] }); add('Abdomen', roundedBox(0.07, 0.22, 0.025, 0.01), M.cloth, V(cx + 0.08, top - 0.15, cz + front * 0.95 + 0.02), { rot: [0.1, 0, 0.15] }); }
+	else if (L.extra === 'pack') { add('Abdomen', roundedBox(0.3 * w, bh * 0.5, 0.2, 0.03), folkMatte(0x8a5a2a), V(cx, b0 + bh * 0.62, cz - 0.27 * w)); add('Abdomen', roundedBox(0.32 * w, 0.03, 0.22, 0.01), M.metal, V(cx, b0 + bh * 0.87, cz - 0.27 * w)); add('Abdomen', new THREE.CylinderGeometry(0.06, 0.06, 0.3 * w, 10), M.cloth, V(cx, b0 + bh * 0.92, cz - 0.27 * w), { rot: [0, 0, Math.PI / 2] }); }
+	if (L.halo) { add('Head', new THREE.TorusGeometry(hr * 0.75, 0.014, 6, 24), M.metal, V(hc.x, crown + 0.09, hc.z), { rot: [Math.PI / 2, 0, 0] }); for (let k = 0; k < 4; k++) orb('Head', V(hc.x + Math.sin(k * 1.571) * hr * 0.75, crown + 0.09, hc.z + Math.cos(k * 1.571) * hr * 0.75), 0.02); }
+
+	// ---- merge per bone and material, then pin
+	const byBone = {};
+	for (const [bone, geo, mat] of parts) {
+		const g = geo.index ? geo.toNonIndexed() : geo; for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+		((byBone[bone] ??= new Map()).get(mat) || byBone[bone].set(mat, []).get(mat)).push(g);
+	}
+	for (const [bone, mats] of Object.entries(byBone)) {
+		const g = new THREE.Group();
+		for (const [mat, geos] of mats) { const m = new THREE.Mesh(mergeGeometries(geos), mat); if (mat === M.haze) { m.castShadow = false; m.renderOrder = 2; } g.add(m); }
+		pinToBone(c, bone, g);
+		if (mats.has(M.haze)) g.traverse(o => { if (o.isMesh && o.material === M.haze) o.castShadow = false; });
+	}
+	const wob = new THREE.Group(); c.pivot.remove(c.model); wob.add(c.model); c.pivot.add(wob); wob.scale.setScalar(L.size);
+	c.wob = wob; c.look = L; c.bobPh = R() * TAU;
+	c.mats = []; // the stone and glow materials are shared between folk
+	return c;
 }
 
 function inputDir() {
@@ -2706,8 +2888,7 @@ const CHATTER = [
 	'A long spear keeps a brute at arm\'s length.',
 	'The Warlord stomps the ground so hard it sends out a ring of fire. Jump over it!',
 ];
-// villagers are Quaternius people, re-dyed in earthy colours so no two look alike
-const EARTH = [0x8a5a3a, 0x6b7a3a, 0x9a3a2a, 0x3a5a7a, 0x7a6a4a, 0x5a3a5a, 0xa8854a, 0x4a6a5a, 0xb0a080, 0x6a4a2a];
+// villagers stand on Quaternius people (hidden): makeFolk() builds a golem on each one's bones
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const ELDER_MODEL = { oakvale: 'woman_witch', riverbend: 'man_king', stonehollow: 'woman_witch', seawatch: 'man_king', plateau: 'woman_adventurer' };
 const VILLAGER_MODELS = ['man_farmer', 'man_worker', 'woman_medieval', 'woman_worker', 'woman_adventurer', 'man_farmer', 'woman_medieval'];
@@ -2715,24 +2896,7 @@ const SKIN = new Set(['Skin', 'Eye', 'Eyebrows', 'Moustache']);
 function spawnNPC(v, role, x, z) {
 	const key = role === 'elder' ? ELDER_MODEL[v.id] || 'man_king' : role === 'merchant' ? 'man_farmer' : pick(VILLAGER_MODELS);
 	const c = makeCharacter(key, { uniqueMats: true, scale: role === 'villager' ? 0.94 + Math.random() * 0.1 : 1 });
-	const tint = {}; // one new colour per cloth material, so a shirt stays one colour
-	const dye = (name) => tint[name] ??= new THREE.Color(pick(EARTH)).lerp(new THREE.Color(0xffffff), Math.random() * 0.25).getHex();
-	const headY = fitOf(c).at.Neck.y;
-	let hatted = /farmer|witch/.test(key);
-	dress(c, (name, o) => {
-		if (SKIN.has(name) || /^Hair/.test(name)) return;
-		const top = new THREE.Box3().setFromObject(o).min.y;
-		if (/worker/.test(key) && name === 'Worker_Yellow' && top > headY) return false;      // no hard hats on the isle
-		if (key === 'woman_medieval' && /^Cylinder/.test(o.name)) return false;              // or swords on villagers
-		if (key === 'man_king' && name === 'Gold' && top > headY) return false;              // the elder wears a wizard's hat, not a crown
-		if (role === 'elder') return { Blue: 0x4a2d7a, Purple: 0x3a4a8a, Beige: 0xe8dcc0 }[name];
-		if (role === 'merchant') return { LightBlue: 0x9a6a2a, Brown: 0x5a3a18, Red: 0xc8a040, Beige: 0xdcbc6a }[name];
-		if (name === 'Worker_Vest' || name === 'Worker_Yellow') return dye(name);
-		if (/Green|Blue|White|Purple|Black|LightBrown|Beige|Red/.test(name)) return dye(name);
-	});
-	const s = fitOf(c).head.r.x / 0.11;
-	if (role === 'elder' && key === 'man_king') { headGear(c, hat('wizard', 0x4a2d7a), { lift: -0.19 * s, scale: s }); hatted = true; }
-	if (!hatted && Math.random() < 0.55) headGear(c, hat(Math.random() < 0.5 ? 'cap' : 'straw', new THREE.Color().setHSL(Math.random(), 0.45, 0.45).getHex()), { lift: -0.15 * s, scale: s });
+	makeFolk(c, role); // golemfolk like the hero, each one different
 	const n = { ...c, role, village: v, yaw: Math.random() * TAU, target: { x, z }, t: Math.random() * 5, speed: 0,
 		name: role === 'elder' ? ELDERS[v.id] : role === 'merchant' ? 'Merchant ' + NAMES[Math.floor(Math.random() * NAMES.length)] : NAMES[Math.floor(Math.random() * NAMES.length)] };
 	c.root.position.set(x, getHeight(x, z), z);
@@ -2763,6 +2927,7 @@ function updateNPCs(dt) {
 		} else if (dp < 9 && !P.dead) n.yaw = lerpAngle(n.yaw, Math.atan2(P.pos.x - p.x, P.pos.z - p.z), 1 - Math.exp(-4 * dt));
 		p.y = getHeight(p.x, p.z);
 		n.root.rotation.y = n.yaw;
+		if (n.wob && dp < 55) { n.bobPh += dt * (moving ? 4.2 : 2.2); n.wob.position.y = -0.06 + Math.sin(n.bobPh) * 0.03; n.wob.rotation.z = Math.sin(n.bobPh * 0.7) * 0.03; }
 		n.anim.play(moving ? 'walk' : 'idle', { fade: 0.3 });
 		tickAnim(n, dt, dp);
 	}
@@ -4658,4 +4823,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
