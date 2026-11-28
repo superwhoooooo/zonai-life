@@ -1,7 +1,7 @@
 // World generation: terrain (ImprovedNoise, as in threejs.org webgl_geometry_terrain),
 // villages, bandit camps, the Iron Fortress, shrines, chests, forests and collisions.
 import * as THREE from 'three';
-import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook, leafCards, leafCardMaterial, surfaceLook } from './look.js';
+import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook, leafCards, leafCardMaterial, surfaceLook, leafCore, CARDS } from './look.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -757,6 +757,7 @@ function buildVegetation(root) {
 	};
 	const oakOf = (c1, c2, c3) => mergeGeometries([
 		colored(new THREE.CylinderGeometry(0.25, 0.4, 3, 6).translate(0, 1.5, 0), 0x5e4128),
+		...(PAINT ? [[0.9, 0.5], [-0.8, 2.6], [0.2, 4.3]].map(([tilt, yaw]) => colored(new THREE.CylinderGeometry(0.07, 0.16, 2.2, 5).translate(0, 1.1, 0).rotateZ(tilt).rotateY(yaw).translate(0, 2.8, 0), 0x5e4128)) : []),
 		...(PAINT ? [blob(2.2, 0, 4.5, 0, c1, 1), blob(1.6, 1.3, 3.9, 0.6, c2, 2), blob(1.55, -1.2, 4.0, -0.6, c3, 3), blob(1.4, 0.1, 5.4, -0.2, c2, 4), blob(1.3, -0.4, 3.7, 1.2, c1, 5, 0)]
 			.map(g => puff(g, 0, 4.4, 0, 2.6))
 			: [blob(2.2, 0, 4.2, 0, c1), blob(1.6, 1.1, 3.6, 0.6, c2), blob(1.5, -1.0, 3.8, -0.5, c3)]),
@@ -856,7 +857,8 @@ function buildVegetation(root) {
 		if (s.glow) { mat.emissiveMap = null; glowMats.push(mat); mat.onBeforeCompile = ((ob) => (sh) => { ob(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;'); })(mat.onBeforeCompile); }
 		// leaf cards over the crown (sampled from the plant before its vertices are merged)
 		const isPine = s.geo === pine || s.geo === snowPine, isBush = s.geo === bush || s.geo === autumnBush;
-		const cards = soft ? leafCards(s.geo, isPine ? { n: 60, size: 1.2, kind: 'needle', seed: 3 } : isBush ? { n: 22, size: 0.8, seed: 5 } : { n: 110, size: 1.3, seed: 7 }) : null;
+		const cards = soft ? leafCards(s.geo, isPine ? { n: 100, size: 1.3, kind: 'needle', seed: 3, depth: 0.5 } : isBush ? { n: 34, size: 0.85, seed: 5, depth: 0.5 } : s.geo === willow ? { n: 130, size: 1.5, seed: 9, depth: 0.8 } : { n: 190, size: 1.5, seed: 7, depth: 0.9 }) : null;
+		if (cards) { const inset = isPine ? 0.35 : isBush ? 0.3 : 0.8; leafCore(s.geo, inset, 0.6); mat.defines.LEAF_CORE = 1; mat.defines.CORE_INSET = inset.toFixed(2); }
 		if (soft && !s.geo.index) s.geo = mergeVertices(s.geo, 1e-3); // smooth crowns share their vertices: index them (far fewer vertices to shade)
 		const im = new THREE.InstancedMesh(s.geo, mat, s.n);
 		let count = 0, tries = 0;

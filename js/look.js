@@ -264,6 +264,15 @@ export function foliageLook(mat, scale = 0.95) {
 	if (!SURF) return mat;
 	return chain(mat, 'leafy' + scale, (sh) => {
 		addWPos(sh);
+		// far off, where the leaf cards fold away, the shrunken core swells back to the full crown
+		sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+#if defined( CORE_INSET ) && defined( USE_INSTANCING )
+	{
+		vec3 lc0 = vColor.rgb; float lf = max( step( lc0.r, lc0.g ), step( 0.08, lc0.r ) );
+		vec3 cw = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+		transformed += objectNormal * float( CORE_INSET ) * lf * smoothstep( 85.0, 135.0, distance( cw, cameraPosition ) );
+	}
+#endif`);
 		sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 	{
 		vec3 lc = vColor.rgb;
@@ -280,6 +289,9 @@ export function foliageLook(mat, scale = 0.95) {
 		float edge = smoothstep( 0.0, 0.45, sqrt( d2 ) - sqrt( d1 ) );
 		float speck = pNoise( vSurfP * ${(scale * 7).toFixed(2)} );
 		diffuseColor.rgb *= mix( 1.0, mix( 0.74, 1.0, edge ) * ( 0.9 + cid * 0.2 ) * ( 0.9 + speck * 0.2 ), leaf );
+#ifdef LEAF_CORE
+		diffuseColor.rgb *= mix( 1.0, 1.55, leaf * smoothstep( 85.0, 135.0, distance( vSurfP, cameraPosition ) ) ); // far off, the core stands in for the folded-away cards
+#endif
 		float st = pNoise( vec3( vSurfP.x * 7.0, vSurfP.y * 0.7, vSurfP.z * 7.0 ) );
 		diffuseColor.rgb *= mix( 1.0, 0.68 + st * 0.5, 1.0 - leaf );
 	}`);
@@ -345,17 +357,18 @@ export const CARDS = SURF && !new URLSearchParams(location.search).has('nocards'
 const cardTex = {};
 function leafTexture(kind) {
 	if (cardTex[kind]) return cardTex[kind];
-	const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S;
+	const S = kind === 'leaf' ? 256 : 128, cv = document.createElement('canvas'); cv.width = cv.height = S;
 	const g = cv.getContext('2d'); let sd = kind === 'leaf' ? 7 : 11; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
 	if (kind === 'leaf') {
-		// 9 leaves fanned round the middle; each a pointed oval, lighter toward the tip, with a dark midrib
-		for (let i = 0; i < 9; i++) {
-			const a = i / 9 * Math.PI * 2 + r() * 0.5, d = 14 + r() * 16, L = 26 + r() * 12, W = L * 0.42;
-			g.save(); g.translate(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d); g.rotate(a + Math.PI / 2 + (r() - 0.5) * 0.6);
-			const gr = g.createLinearGradient(0, L / 2, 0, -L / 2); const k = 228 + r() * 27;
-			gr.addColorStop(0, `rgb(${k * 0.86},${k * 0.86},${k * 0.86})`); gr.addColorStop(1, `rgb(${k},${k},${k})`);
+		// a dense round cluster of ~34 small leaves, the outer ones pointing outward (a ragged rim), each its own tone
+		g.scale(S / 128, S / 128);
+		for (let i = 0; i < 34; i++) {
+			const rr = Math.sqrt(r()) * 46, a = r() * Math.PI * 2, L = 15 + r() * 9, W = L * 0.48;
+			g.save(); g.translate(64 + Math.cos(a) * rr, 64 + Math.sin(a) * rr);
+			g.rotate(a + Math.PI / 2 + (r() - 0.5) * (rr < 20 ? 3 : 0.9));
+			const k = 185 + r() * 70, gr = g.createLinearGradient(0, L / 2, 0, -L / 2);
+			gr.addColorStop(0, `rgb(${k * 0.8},${k * 0.8},${k * 0.8})`); gr.addColorStop(1, `rgb(${k},${k},${k})`);
 			g.fillStyle = gr; g.beginPath(); g.moveTo(0, L / 2); g.quadraticCurveTo(W, 0, 0, -L / 2); g.quadraticCurveTo(-W, 0, 0, L / 2); g.fill();
-			g.strokeStyle = 'rgba(150,150,150,0.5)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, L / 2); g.lineTo(0, -L / 2 + 3); g.stroke();
 			g.restore();
 		}
 	} else {
@@ -372,7 +385,7 @@ function leafTexture(kind) {
 }
 // geo: the plant's merged, non-indexed geometry (vertex colours + normals). Cards land on leafy triangles only
 // (green, or bright like autumn leaves and snow), area-weighted.
-export function leafCards(geo, { n = 40, size = 1.0, kind = 'leaf', seed = 1 } = {}) {
+export function leafCards(geo, { n = 40, size = 1.0, kind = 'leaf', seed = 1, depth = 0.8 } = {}) {
 	if (!CARDS) return null;
 	const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color, I = geo.index;
 	const tri = (k, j) => I ? I.getX(k * 3 + j) : k * 3 + j;
@@ -402,8 +415,8 @@ export function leafCards(geo, { n = 40, size = 1.0, kind = 'leaf', seed = 1 } =
 		const face = nn.clone().addScaledVector(rnd, 1.1).normalize();
 		t1.crossVectors(face, Math.abs(face.y) > 0.9 ? t2.set(1, 0, 0) : up).normalize(); t2.crossVectors(face, t1).normalize();
 		if (kind === 'needle') { t2.copy(nn).multiplyScalar(-1).addScaledVector(up, 0.5).normalize().negate(); t1.crossVectors(t2, face).normalize(); }
-		const s = size * (0.75 + r() * 0.5), ctr = p.clone().addScaledVector(nn, (kind === 'needle' ? 0.22 : 0.3) * size);
-		const base = pos.length / 3, cardTone = 0.8 + r() * 0.42, cardN = nn.clone().multiplyScalar(0.55).addScaledVector(face, 0.45).normalize();
+		const s = size * (0.75 + r() * 0.5), ctr = p.clone().addScaledVector(nn, THREE.MathUtils.lerp(-depth, kind === 'needle' ? 0.2 : 0.3, Math.sqrt(r())) * size);
+		const base = pos.length / 3, cardTone = 0.8 + r() * 0.42, cardN = nn.clone().multiplyScalar(0.62).addScaledVector(face, 0.38).normalize();
 		for (const [du, dv] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {
 			const q = ctr.clone().addScaledVector(t1, du * s).addScaledVector(t2, dv * s);
 			pos.push(q.x, q.y, q.z);
@@ -426,7 +439,14 @@ export function leafCardMaterial(kind, wrap = (m) => m) {
 	const m = wrap(new THREE.MeshStandardMaterial({ map: leafTexture(kind), vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, metalness: 0 }));
 	m.defines = { ...(m.defines || {}), MATTE: 1 };
 	// both faces lit as the outward side (the card normal comes from the crown), so back-facing cards don't go dark
-	chain(m, 'card', (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')); });
+	chain(m, 'card', (sh) => {
+		// beyond ~100 m the cards fold away; the crown core swells back out and brightens to stand in for them
+		sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `
+#ifdef USE_INSTANCING
+	{ vec3 cw = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float far = smoothstep( 90.0, 135.0, distance( cw, cameraPosition ) ); transformed = mix( transformed, vec3( 0.0, 3.5, 0.0 ), far ); }
+#endif
+#include <project_vertex>`);
+		sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')); });
 	return (cardMats[kind] = m);
 }
 
@@ -458,4 +478,18 @@ export function surfaceLook(mat, kind) {
 		${body}
 	}`);
 	});
+}
+
+// the solid crown becomes a dark leafy core: leafy vertices pull in along their normals and darken. Cards do the rest.
+export function leafCore(geo, inset = 0.75, dark = 0.62) {
+	if (!CARDS) return geo;
+	const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color;
+	for (let i = 0; i < P.count; i++) {
+		const cr = C.getX(i), cg = C.getY(i);
+		if (!(cg >= cr || cr > 0.13)) continue; // bark stays
+		P.setXYZ(i, P.getX(i) - N.getX(i) * inset, P.getY(i) - N.getY(i) * inset, P.getZ(i) - N.getZ(i) * inset);
+		C.setXYZ(i, C.getX(i) * dark, C.getY(i) * dark, C.getZ(i) * dark);
+	}
+	P.needsUpdate = C.needsUpdate = true; geo.computeBoundingSphere();
+	return geo;
 }
