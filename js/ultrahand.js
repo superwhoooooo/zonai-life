@@ -2,11 +2,13 @@
 // Physics is cannon-es (MIT, vendored in lib/). Only props near the player are simulated, on a
 // heightfield patch of the terrain that follows the player around the island.
 import * as THREE from 'three';
+import { smoothNormals, lump } from 'three';
 import * as CANNON from '../lib/cannon-es.js';
 import { getHeight, colliders, HALF, CELL, rng, inZone, slopeY, VILLAGES, CAMPS, biomeAt } from './world.js';
 
 const G_TERRAIN = 1, G_PROP = 2, G_PLAYER = 4;
 const PATCH_N = 49, PATCH_ES = CELL / 2, PATCH_SPAN = (PATCH_N - 1) * PATCH_ES; // ~105 m
+const PUSH_MAX = 160; // effort above this won't budge (big glued contraptions)
 const ACTIVE_R = PATCH_SPAN / 2 - 6, RECENTER = 22, GRAB_RANGE = 30, HOLD_MIN = 2.5, HOLD_MAX = 16;
 
 // ---------------------------------------------------------------- textures & materials
@@ -79,6 +81,7 @@ export class Ultrahand {
 
 		// the player is a kinematic sphere so props bump off you instead of passing through
 		this.playerBody = new CANNON.Body({ type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(0.42), collisionFilterGroup: G_PLAYER, collisionFilterMask: G_PROP });
+		this.playerBody.collisionResponse = false; // walking into props doesn't shove them at full speed: the controller pushes them by weight (pushInfo)
 		w.addBody(this.playerBody);
 
 		w.addEventListener('preStep', () => this.preStep());
@@ -101,14 +104,10 @@ export class Ultrahand {
 			slab: new THREE.BoxGeometry(2.6, 0.44, 2.6),
 		};
 		// plank texture runs along its length on top/bottom; ends get a plain colour
-		const bg = new THREE.IcosahedronGeometry(0.95, 1), pa = bg.attributes.position, r = rng(77);
-		const seen = new Map();
-		for (let i = 0; i < pa.count; i++) { // jitter shared vertices identically so the rock stays closed
-			const k = `${pa.getX(i).toFixed(3)},${pa.getY(i).toFixed(3)},${pa.getZ(i).toFixed(3)}`;
-			let s = seen.get(k); if (s === undefined) { s = 0.86 + r() * 0.2; seen.set(k, s); }
-			pa.setXYZ(i, pa.getX(i) * s, pa.getY(i) * s, pa.getZ(i) * s);
-		}
-		bg.computeVertexNormals(); this.geos.boulder = bg;
+		// a rounded boulder: smooth, low lumps, a little flattened, so it still rolls like a ball
+		const bg = new THREE.IcosahedronGeometry(0.95, 3), pa = bg.attributes.position;
+		for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i), k = lump(x / 0.95, y / 0.95, z / 0.95, 4, 0.09); pa.setXYZ(i, x * k, y * k * 0.94, z * k); }
+		smoothNormals(bg); this.geos.boulder = bg;
 
 		// green energy beam between the gauntlet and the held prop
 		const beamMat = new THREE.MeshBasicMaterial({ color: 0x5dffb4, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
@@ -371,8 +370,32 @@ export class Ultrahand {
 		this._a.set(x, footY + 1.7, z); this._b.set(x, footY + 0.56, z);
 		this._ray.reset();
 		this.world.raycastClosest(this._a, this._b, { collisionFilterMask: G_PROP }, this._ray);
-		return this._ray.hasHit && this._ray.body.userData !== this.held;
+		const hit = this._ray.hasHit && this._ray.body.userData !== this.held;
+		this.lastHit = hit ? this._ray.body.userData : null;
+		return hit;
 	}
+
+	// ---------------------------------------------------------------- weight
+	// How hard a prop is to move. Round things (boulders, logs on their side) roll, so they push as if lighter.
+	effort(p) {
+		const round = p.parts.length === 1 && (p.kind === 'boulder' || p.kind === 'log');
+		return p.K.mass * (round ? (p.kind === 'boulder' ? 0.7 : 0.5) : 1);
+	}
+	// Walking into a prop pushes it: the speed you can keep up (0 = won't budge) and the stamina it costs per second.
+	pushInfo(p) {
+		const e = this.effort(p);
+		if (e > PUSH_MAX) return { k: 0, drain: 0, e };
+		return { k: 0.9 / (1 + (e / 50) ** 2), drain: Math.max(0, e - 30) * 0.35, e };
+	}
+	// Shove a prop along (dx, dz) at `speed` m/s, keeping whatever it is doing vertically.
+	push(p, dx, dz, speed, dt) {
+		const b = p.body; b.wakeUp();
+		const l = Math.hypot(dx, dz) || 1, a = 1 - Math.exp(-25 * dt); // fast enough to beat ground friction
+		b.velocity.x += (dx / l * speed - b.velocity.x) * a;
+		b.velocity.z += (dz / l * speed - b.velocity.z) * a;
+	}
+	// a word for how heavy something feels
+	weightWord(p) { const e = this.effort(p); return e > PUSH_MAX ? 'too heavy to push' : e > 60 ? 'very heavy' : e > 30 ? 'heavy' : e > 15 ? 'light' : 'very light'; }
 
 	// ---------------------------------------------------------------- grabbing
 	// Ray from the camera through the crosshair; returns the prop it hits.
@@ -435,7 +458,7 @@ export class Ultrahand {
 		const b = p.body, dt = this.world.dt > 0 ? this.world.dt : 1 / 60;
 		b.wakeUp();
 		// steer the body towards the hold point (velocity servo, which also cancels gravity)
-		const k = 12, max = 26;
+		const wk = THREE.MathUtils.clamp(40 / p.K.mass, 0.3, 1), k = 12 * wk, max = 26 * wk; // heavy props lag behind and swing slower
 		let vx = (this.holdPoint.x - b.position.x) * k, vy = (this.holdPoint.y - b.position.y) * k, vz = (this.holdPoint.z - b.position.z) * k;
 		const l = Math.hypot(vx, vy, vz); if (l > max) { vx *= max / l; vy *= max / l; vz *= max / l; }
 		b.velocity.set(vx, vy + 24 * dt, vz);

@@ -857,8 +857,8 @@ function buildVegetation(root) {
 		if (s.glow) { mat.emissiveMap = null; glowMats.push(mat); mat.onBeforeCompile = ((ob) => (sh) => { ob(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;'); })(mat.onBeforeCompile); }
 		// leaf cards over the crown (sampled from the plant before its vertices are merged)
 		const isPine = s.geo === pine || s.geo === snowPine, isBush = s.geo === bush || s.geo === autumnBush;
-		const cards = soft ? leafCards(s.geo, isPine ? { n: 100, size: 1.3, kind: 'needle', seed: 3, depth: 0.5 } : isBush ? { n: 34, size: 0.85, seed: 5, depth: 0.5 } : s.geo === willow ? { n: 130, size: 1.5, seed: 9, depth: 0.8 } : { n: 190, size: 1.5, seed: 7, depth: 0.9 }) : null;
-		if (cards) { const inset = isPine ? 0.35 : isBush ? 0.3 : 0.8; leafCore(s.geo, inset, 0.6); mat.defines.LEAF_CORE = 1; mat.defines.CORE_INSET = inset.toFixed(2); }
+		const cards = soft ? leafCards(s.geo, isPine ? { n: 150, size: 1.3, kind: 'needle', seed: 3, depth: 0.6 } : isBush ? { n: 46, size: 0.85, seed: 5, depth: 0.55 } : s.geo === willow ? { n: 180, size: 1.5, seed: 9, depth: 0.9 } : { n: 260, size: 1.5, seed: 7, depth: 1.0 }) : null;
+		if (cards) { const inset = isPine ? 0.6 : isBush ? 0.42 : 1.1; leafCore(s.geo, inset, 0.45); /* the solid crown sinks deep and dark; the leaves make the shape */ mat.defines.LEAF_CORE = 1; mat.defines.CORE_INSET = inset.toFixed(2); }
 		if (soft && !s.geo.index) s.geo = mergeVertices(s.geo, 1e-3); // smooth crowns share their vertices: index them (far fewer vertices to shade)
 		const im = new THREE.InstancedMesh(s.geo, mat, s.n);
 		let count = 0, tries = 0;

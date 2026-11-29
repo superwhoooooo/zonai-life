@@ -1,6 +1,6 @@
 // Emberfall Isle — original monsters, built from three.js primitives and posed in code (no skeletons, no glTF).
 //   warden   : Grovemaw, the Mossbound Warden: a stone-and-root giant that sleeps as a mossy hill and rises out of the ground.
-//   rotling  : a hunched, big-jawed ghoul that claws its way out of the earth at night and hunts in packs.
+//   rotling  : a red, pig-snouted goblin with floppy ears and one horn that claws its way out of the earth and hunts in packs.
 //   gravemaw : a stone-armoured octopus that lurks in the shallows and spits boulders from a lamprey funnel of teeth.
 //   duskwing : a bat with ember eyes that circles overhead and dives at you.
 // Each maker returns the same shape as makeCharacter() in game.js ({ root, pivot, model, anim, mats, meshes, ... }),
@@ -8,6 +8,7 @@
 // the enemy's current action (rig.e.action / rig.e.t) so attacks are posed by the same code that times them.
 import * as THREE from 'three';
 import { rim } from './look.js';
+import { smoothNormals, lump } from 'three';
 
 const TAU = Math.PI * 2;
 const lerp = THREE.MathUtils.lerp;
@@ -29,17 +30,16 @@ class ProcAnim {
 function hash3(x, y, z, s) { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + s * 19.19) * 43758.5453; return v - Math.floor(v); }
 const geoCache = new Map();
 function cached(key, make) { let g = geoCache.get(key); if (!g) geoCache.set(key, g = make()); return g; }
-// a lumpy boulder: an icosahedron whose corners are pushed in or out (shared corners move together, so no cracks)
+// a lumpy boulder: a sphere pushed in and out by smooth, low-frequency noise (rounded, no facets).
+// jag sets how lumpy it is; detail is kept for old callers (the sphere is always fine enough to look smooth)
 export function rockGeo(r = 1, detail = 1, jag = 0.22, seed = 0) {
 	return cached(`rock${r}|${detail}|${jag}|${seed}`, () => {
-		const g = new THREE.IcosahedronGeometry(1, detail), p = g.attributes.position;
+		const g = new THREE.IcosahedronGeometry(1, detail >= 1 ? 3 : 2), p = g.attributes.position;
 		for (let i = 0; i < p.count; i++) {
-			const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-			const k = r * (1 + (hash3(Math.round(x * 997), Math.round(y * 997), Math.round(z * 997), seed) - 0.5) * 2 * jag);
+			const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = r * lump(x, y, z, seed + 1, jag * 0.55);
 			p.setXYZ(i, x * k, y * k, z * k);
 		}
-		g.computeVertexNormals();
-		return g;
+		return smoothNormals(g);
 	});
 }
 function kit() {
@@ -218,92 +218,194 @@ function poseWarden(rig, dt) {
 }
 
 // ============================================================== Rotlings
-// About 1.2 m tall: a starved, hunched body with ribs showing, a swollen head that is mostly mouth, pale sunken eyes,
-// long arms that drag claws on the ground, digitigrade legs. They scrabble up out of the soil.
+// About 1.2 m tall: a pot-bellied red goblin with a flat pig snout, huge floppy pointed ears, one stubby horn on the
+// brow, an underbite with two tusks and a ragged loincloth. Built in the warden's faceted style; they scrabble up out of the soil.
+function ragGeo(w, h, seed) {
+	// a flat, slightly thick cloth flap hanging down from its top edge, with a torn zigzag hem
+	return cached(`rag${w}|${h}|${seed}`, () => {
+		const sh = new THREE.Shape(); sh.moveTo(-w / 2, 0); sh.lineTo(w / 2, 0);
+		const n = 5;
+		for (let i = 0; i <= n; i++) { const x = w / 2 - (i / n) * w, d = h * (i % 2 ? 0.78 : 1) * (0.85 + hash3(i, seed, 3, 7) * 0.3); sh.lineTo(x * (1 - 0.12 * (d / h)), -d); }
+		const g = new THREE.ExtrudeGeometry(sh, { depth: 0.018, bevelEnabled: false }); g.translate(0, 0, -0.009); g.computeVertexNormals(); return g;
+	});
+}
+// ---- one-piece goblin parts: a body is sculpted from a single sphere and limbs are tapered capsules whose
+// joint radii match, so a goblin reads as one smooth creature instead of a pile of balls
+function taper(len, r0, r1, sz = 1) { // a capsule hanging from its top (radius r0) down to -len (radius r1)
+	return cached(`tp${len}|${r0}|${r1}|${sz}`, () => {
+		const phi = Math.asin(Math.max(-0.9, Math.min(0.9, (r1 - r0) / len))), pts = [];
+		for (let i = 0; i <= 10; i++) { const t = -Math.PI / 2 + (phi + Math.PI / 2) * i / 10; pts.push(new THREE.Vector2(Math.cos(t) * r1, -len + Math.sin(t) * r1)); }
+		for (let i = 1; i <= 10; i++) { const t = phi + (Math.PI / 2 - phi) * i / 10; pts.push(new THREE.Vector2(Math.cos(t) * r0, Math.sin(t) * r0)); }
+		const g = new THREE.LatheGeometry(pts, 24); g.scale(1, 1, sz); return g;
+	});
+}
+// a sphere reshaped by fn(dir) -> [x, y, z, colourMix]; colours blend smoothly between a and b
+function sculpt(key, a, b, fn) {
+	return cached(key, () => {
+		const g = new THREE.SphereGeometry(1, 48, 32), p = g.attributes.position, col = new Float32Array(p.count * 3), ca = new THREE.Color(a), cb = new THREE.Color(b), c = new THREE.Color();
+		for (let i = 0; i < p.count; i++) {
+			const [x, y, z, w] = fn(p.getX(i), p.getY(i), p.getZ(i)); p.setXYZ(i, x, y, z);
+			c.copy(ca).lerp(cb, Math.max(0, Math.min(1, w))); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+		}
+		g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return smoothNormals(g);
+	});
+}
+const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const bump = (x, c, w) => { const d = (x - c) / w; return Math.exp(-d * d); };
+// the goblin's trunk, hips to neck: pear-shaped, round belly in front, broad sloping shoulders, a thick neck
+function goblinTrunk(skin, belly) {
+	return sculpt(`gtrunk${skin}|${belly}`, skin, belly, (x, y, z) => {
+		const t = (y + 1) / 2, Y = -0.14 + t * 0.74;
+		const rx = 0.16 + 0.1 * sstep(0, 0.3, t) + 0.03 * bump(t, 0.72, 0.12) - 0.15 * sstep(0.8, 1, t);
+		const front = sstep(-0.2, 0.6, z), bel = bump(t, 0.36, 0.2);
+		const rz = 0.15 + 0.06 * sstep(0, 0.3, t) - 0.09 * sstep(0.82, 1, t) + front * 0.09 * bel;
+		return [x * rx * (1 + 0.08 * bel), Y, z * rz - 0.01, sstep(0.25, 0.8, z) * sstep(0.08, 0.3, bel)];
+	});
+}
+// the head: one round skull with the heavy brow and fat cheeks grown out of it (the snout is its own piece)
+function goblinHead(skin, snout) {
+	return sculpt(`ghead${skin}|${snout}`, skin, snout, (x, y, z) => {
+		let X = x * 0.23, Y = y * 0.2, Z = z * 0.22, w = 0;
+		const br = bump(y, 0.45, 0.18) * sstep(0.2, 0.7, z); Z += 0.05 * br; Y += 0.012 * br; // the brow ridge
+		const ch = bump(y, -0.35, 0.3) * bump(Math.abs(x), 0.65, 0.3) * sstep(0, 0.5, z); X *= 1 + 0.12 * ch; // fat cheeks
+		return [X, Y, Z, w];
+	});
+}
+// a huge floppy goblin ear: a soft, thick leaf that tapers to a point, pale pink inside
+function goblinEar(skin, inner) {
+	return sculpt(`gear${skin}|${inner}`, skin, inner, (x, y, z) => {
+		const t = (y + 1) / 2, sn = Math.pow(Math.sin(Math.PI * Math.min(t, 0.999)), 0.55), w = 0.11 * sn * (1 - 0.6 * t) + 0.004;
+		return [x * w, t * 0.5, z * (0.012 + 0.028 * sn * (1 - 0.5 * t)), sstep(0.1, 0.7, z) * sstep(0.85, 0.3, Math.abs(x)) * bump(t, 0.42, 0.3)];
+	});
+}
+// ---- the goblins' own weapons, shared with the game so they can be dropped, picked up and wielded by anyone
+const wm = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...o });
+// a huge spiked bone-and-stone club, handle at the origin, head up +Y
+export function goblinClub() {
+	const g = new THREE.Group(), wood = wm(0x4a3322), stoneC = wm(0x6f6a5f), band = wm(0x2c2622, { metalness: 0.3, roughness: 0.6 }), bone = wm(0xe6dcb8, { roughness: 0.75 });
+	const add = (geo, m, x = 0, y = 0, z = 0, sx = 1, sy = sx, sz = sx) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = true; g.add(o); return o; };
+	const cone = (r, h) => cached(`rc${r}|${h}|4`, () => new THREE.ConeGeometry(r, h, 4));
+	add(cached('rch', () => new THREE.CylinderGeometry(0.045, 0.06, 0.62, 6).translate(0, 0.25, 0)), wood);
+	add(rockGeo(1, 1, 0.25, 140), stoneC, 0, 0.78, 0, 0.2, 0.36, 0.2);
+	add(cached('rcb', () => new THREE.CylinderGeometry(0.2, 0.2, 0.08, 7)), band, 0, 0.55, 0);
+	add(cached('rcb2', () => new THREE.CylinderGeometry(0.17, 0.17, 0.07, 7)), band, 0, 1.0, 0);
+	for (let i = 0; i < 9; i++) { const a = i * 2.39, y = 0.62 + (i % 3) * 0.14; const sp = add(cone(0.035, 0.2), bone, Math.cos(a) * 0.18, y, Math.sin(a) * 0.18); sp.rotation.set(Math.sin(a) * 1.4, 0, -Math.cos(a) * 1.4); }
+	add(cone(0.05, 0.24), bone, 0, 1.18, 0);
+	return g;
+}
+// the goblin bow: a bent stave with bone tips and a string; held at its middle (the origin), limbs along ±Y
+function goblinBowParts() {
+	const wood = wm(0x6b4a2a), string = wm(0xe8e0c8, { roughness: 1 }), tip = wm(0xdccfa6), bow = new THREE.Group();
+	const add = (geo, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; bow.add(o); return o; };
+	const limb = add(cached('rbow', () => new THREE.TorusGeometry(0.46, 0.028, 4, 12, Math.PI * 0.82).rotateZ(Math.PI / 2 - Math.PI * 0.41)), wood, -0.16, 0, 0);
+	for (const k of [-1, 1]) add(cached('rc0.035|0.12|4', () => new THREE.ConeGeometry(0.035, 0.12, 4)), tip, -0.16 + Math.cos(k * Math.PI * 0.41) * 0.46, Math.sin(k * Math.PI * 0.41) * 0.46, 0).rotation.z = k * -0.6;
+	const str = add(cached('rstr', () => new THREE.BoxGeometry(0.008, 1, 0.008)), string, 0.07, 0, 0); str.scale.y = 0.84;
+	const arrow = new THREE.Group();
+	arrow.add(new THREE.Mesh(cached('rarr', () => new THREE.CylinderGeometry(0.012, 0.012, 0.7, 4).rotateX(Math.PI / 2).translate(0, 0, 0.35)), wood));
+	arrow.add(new THREE.Mesh(cached('rarh', () => new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI / 2).translate(0, 0, 0.74)), tip));
+	arrow.visible = false;
+	return { bow, str, arrow, limb };
+}
+export function goblinBowMesh() { const b = goblinBowParts().bow; const g = new THREE.Group(); b.position.x = 0.16; g.add(b); return g; }
+// put a weapon in a goblin's hands (or take it away): style is 'bow', 'slam' (clubs, axes, greatswords),
+// 'swing' (swords) or 'thrust' (spears); mesh is the weapon, handle at its origin and pointing up +Y
+export function rotlingHold(c, style, mesh) {
+	const P = c.parts; P.grip.clear(); P.bowGrip.clear(); P.nock.clear(); P.weapon = null;
+	if (style === 'bow') {
+		const b = goblinBowParts(); P.bowGrip.add(b.bow); P.nock.add(b.arrow);
+		P.weapon = { kind: 'bow', bow: b.bow, str: b.str, arrow: b.arrow, limb: b.limb };
+	} else if (style && mesh) {
+		P.grip.add(mesh); mesh.traverse(o => { if (o.isMesh) o.castShadow = true; });
+		P.weapon = { kind: 'melee', style, club: P.grip };
+	}
+}
 export function makeRotling(scene, opts = {}) {
-	// a stump-ghoul in the warden's style: faceted bark body, a bone skull with glowing sockets, twig horns, bone claws
 	const { mats, meshes, M, add, grp } = kit();
-	const bark = M(opts.tier >= 2 ? 0x45404a : 0x4f3d2c), barkDark = M(opts.tier >= 2 ? 0x2c2a33 : 0x30251b), moss = M(0x5d6b2e, { roughness: 1 });
-	const bone = M(0xdccfa6, { roughness: 0.75 }), claw = M(0xcfc29a, { roughness: 0.6 });
-	const eye = M(0xd8ff5a, { emissive: 0xb8ff2a, emissiveIntensity: 2.6 }), hole = M(0x120a06, { roughness: 1 });
-	const R = (seed) => rockGeo(1, 0, 0.22, 100 + seed);
-	const seg = (parent, len, r, mat, seed) => add(parent, R(seed), mat, 0, -len / 2, 0, r, len / 2 + r * 0.3, r);
+	const dark = opts.tier >= 2;
+	const skin = M(dark ? 0x9a2e2a : 0xc8492f);
+	const nail = M(0x2a1e1a, { roughness: 0.7 });
+	const bone = M(0xe6dcb8, { roughness: 0.75 }), claw = bone, hole = M(0x2a0c0a, { roughness: 1 });
+	const cloth = M(dark ? 0x5c4a3a : 0x8c6c44, { roughness: 1 }), clothD = M(dark ? 0x3e3028 : 0x6a4e30, { roughness: 1 }), belt = M(0x3e2a1c, { roughness: 0.8 });
+	const eye = M(0xffe36a, { emissive: 0xffb020, emissiveIntensity: 0.9 }), pupil = M(0x140808, { roughness: 0.4 });
+	const R = (seed) => rockGeo(1, 0, 0.2, 100 + seed);
+	const blob = cached('gblob', () => new THREE.SphereGeometry(1, 32, 20)); // a smooth round piece
+	const skinHex = dark ? 0x9a2e2a : 0xc8492f, body = M(0xffffff, { vertexColors: true }), face = M(0xffffff, { vertexColors: true });
 	const cone = (r, h, n = 4) => cached(`rc${r}|${h}|${n}`, () => new THREE.ConeGeometry(r, h, n));
 	const model = new THREE.Group();
-	const hips = grp(model, 0, 0.6, 0);
-	add(hips, R(1), barkDark, 0, 0, 0, 0.2, 0.15, 0.17);
-	add(hips, R(2), moss, 0, -0.07, 0.07, 0.2, 0.11, 0.16);
+	const hips = grp(model, 0, 0.47, 0);
+	add(hips, blob, skin, 0, 0.01, -0.01, 0.2, 0.16, 0.17);
+	// the ragged loincloth: a rope belt and torn flaps front, back and sides that swing as it moves
+	add(hips, cached('gbelt', () => new THREE.TorusGeometry(0.205, 0.03, 4, 9).rotateX(Math.PI / 2)), belt, 0, 0.07, 0.0, 1, 1, 0.92);
+	const flaps = [];
+	for (const [x, z, ry, w, h, m, sd] of [[0, 0.19, 0, 0.2, 0.3, cloth, 1], [0, -0.18, Math.PI, 0.24, 0.27, cloth, 2], [0.17, 0.06, Math.PI / 2 - 0.3, 0.1, 0.18, clothD, 3], [-0.17, 0.06, -Math.PI / 2 + 0.3, 0.1, 0.2, clothD, 4], [0.07, 0.2, 0.1, 0.09, 0.2, clothD, 5]]) {
+		const f = grp(hips, x, 0.07, z); f.rotation.y = ry;
+		add(f, ragGeo(w, h, sd), m);
+		flaps.push(f);
+	}
 	const legs = [];
 	for (const s of [-1, 1]) {
 		const leg = grp(hips, s * 0.13, 0, 0);
 		const thigh = grp(leg); thigh.rotation.x = -0.75;
-		seg(thigh, 0.34, 0.085, bark, 3 + s);
+		add(thigh, taper(0.33, 0.11, 0.074), skin);
 		const knee = grp(thigh, 0, -0.33, 0); knee.rotation.x = 1.45;
-		seg(knee, 0.33, 0.065, barkDark, 5 + s);
+		add(knee, taper(0.32, 0.074, 0.058), skin);
 		const ankle = grp(knee, 0, -0.32, 0); ankle.rotation.x = -0.7;
-		add(ankle, R(7 + s), bark, 0, -0.02, 0.05, 0.075, 0.045, 0.12);
-		for (let i = 0; i < 3; i++) { const c = add(ankle, cone(0.022, 0.1), claw, (i - 1) * 0.045, -0.04, 0.17); c.rotation.x = Math.PI / 2; }
+		const foot = add(ankle, taper(0.15, 0.062, 0.05, 1), skin, 0, -0.01, 0.0); foot.rotation.x = -Math.PI / 2 + 0.12; foot.scale.set(1.2, 1, 0.62); // a broad flat foot running forward
+		for (let i = 0; i < 3; i++) { add(ankle, taper(0.05, 0.026, 0.022), skin, (i - 1) * 0.045, -0.035, 0.15).rotation.x = -Math.PI / 2; add(ankle, blob, nail, (i - 1) * 0.045, -0.035, 0.205, 0.017, 0.014, 0.016); }
 		legs.push({ leg, thigh, knee, ankle });
 	}
-	const torso = grp(hips, 0, 0.04, 0); torso.rotation.x = 0.85;
-	add(torso, R(10), bark, 0, 0.27, 0, 0.25, 0.3, 0.2);
-	add(torso, R(11), barkDark, 0, 0.08, 0.05, 0.19, 0.16, 0.17);
-	add(torso, R(12), moss, 0, 0.33, -0.13, 0.22, 0.1, 0.16).rotation.x = -0.4;
-	for (let i = 0; i < 4; i++) { const c = add(torso, cone(0.04, 0.18), bone, (i % 2 ? 0.05 : -0.05), 0.14 + i * 0.1, -0.17); c.rotation.x = -Math.PI / 2 - 0.5; }
-	for (let i = 0; i < 3; i++) add(torso, cached('rrib2', () => new THREE.BoxGeometry(0.3, 0.025, 0.03)), bone, 0, 0.18 + i * 0.08, 0.17 - i * 0.01, 1 - i * 0.12, 1, 1);
-	const neck = grp(torso, 0, 0.52, 0.04); neck.rotation.x = -0.45;
-	const head = grp(neck, 0, 0.05, 0.06);
-	add(head, R(20), bone, 0, 0.11, 0.1, 0.21, 0.18, 0.22);
-	add(head, R(21), bone, 0, 0.18, 0.25, 0.21, 0.06, 0.1);
-	for (const s of [-1, 1]) {
-		add(head, R(22 + s), hole, s * 0.085, 0.12, 0.27, 0.065, 0.055, 0.04);
-		add(head, cached('reye4', () => new THREE.IcosahedronGeometry(0.032, 0)), eye, s * 0.085, 0.12, 0.3);
-		const horn = grp(head, s * 0.12, 0.24, 0.02); horn.rotation.set(-0.5, 0, -s * 0.45);
-		add(horn, cone(0.03, 0.3), barkDark, 0, 0.15, 0);
-		const prong = add(horn, cone(0.018, 0.14), barkDark, s * 0.04, 0.17, 0); prong.rotation.z = -s * 0.9;
+	const torso = grp(hips, 0, 0.04, 0); torso.rotation.x = 0.45;
+	add(torso, goblinTrunk(skinHex, dark ? 0xc0584a : 0xe07f56), body); // hips to neck in one piece, the pale belly blended in
+	if (dark) { // tougher ones wear a bone pauldron
+		const pad = add(torso, R(55), bone, -0.24, 0.46, 0, 0.11, 0.07, 0.12); pad.rotation.z = 0.5;
+		add(torso, cone(0.025, 0.12), bone, -0.29, 0.53, 0).rotation.z = 0.6;
 	}
-	add(head, R(25), hole, 0, 0.0, 0.17, 0.15, 0.05, 0.12);
-	for (let i = 0; i < 6; i++) { const x = (i - 2.5) * 0.045; add(head, cone(0.017, 0.07), bone, x, -0.01, 0.29 - Math.abs(i - 2.5) * 0.02).rotation.x = Math.PI; }
-	const jaw = grp(head, 0, -0.04, 0.04);
-	add(jaw, R(26), bone, 0, -0.03, 0.14, 0.17, 0.06, 0.17);
-	for (let i = 0; i < 6; i++) { const x = (i - 2.5) * 0.045; add(jaw, cone(0.017, 0.07), bone, x, 0.03, 0.27 - Math.abs(i - 2.5) * 0.02); }
+	const neck = grp(torso, 0, 0.5, 0.03); neck.rotation.x = -0.78;
+	const head = grp(neck, 0, 0.04, 0.04);
+	add(head, goblinHead(skinHex, skinHex), face, 0, 0.14, 0.05); // skull and brow in one piece
+	// flat pig snout with two nostrils
+	add(head, cached('gsnout', () => new THREE.CylinderGeometry(0.085, 0.1, 0.09, 7).rotateX(Math.PI / 2)), M(dark ? 0xc8645a : 0xe89070), 0, 0.1, 0.26, 1, 0.85, 1);
+	for (const s of [-1, 1]) add(head, cached('gnos', () => new THREE.IcosahedronGeometry(0.022, 0)), hole, s * 0.035, 0.1, 0.305, 1, 1.3, 0.5);
+	for (const s of [-1, 1]) {
+		add(head, blob, eye, s * 0.09, 0.19, 0.245, 0.042, 0.04, 0.03); // set under the brow
+		add(head, blob, pupil, s * 0.088, 0.19, 0.272, 0.019, 0.021, 0.008);
+	}
+	// one stubby bone horn in the middle of the forehead
+	const horn = grp(head, 0, 0.29, 0.14); horn.rotation.x = 0.45;
+	add(horn, cone(0.045, 0.11, 5), bone, 0, 0.05, 0);
+	add(horn, cone(0.028, 0.08, 5), bone, 0, 0.13, 0.015).rotation.x = 0.35;
+	// huge floppy pointed ears, flat to the front, drooping
+	const ears = [];
+	for (const s of [-1, 1]) {
+		const ear = grp(head, s * 0.2, 0.19, 0.01);
+		const flop = grp(ear); // the floppy part, swung by the pose
+		add(flop, goblinEar(skinHex, 0xe8958a), face, 0, -0.02, 0);
+		ear.rotation.set(-0.25, s * 0.45, -s * (Math.PI / 2 + 0.6));
+		ears.push({ ear, flop, s });
+	}
+	add(head, blob, hole, 0, 0.02, 0.19, 0.13, 0.035, 0.09);
+	for (let i = 0; i < 4; i++) add(head, cone(0.014, 0.045), bone, (i - 1.5) * 0.04, 0.03, 0.23 - Math.abs(i - 1.5) * 0.015).rotation.x = Math.PI;
+	const jaw = grp(head, 0, -0.01, 0.04);
+	add(jaw, blob, skin, 0, -0.03, 0.14, 0.16, 0.065, 0.15); // jutting underbite
+	for (const s of [-1, 1]) add(jaw, cone(0.025, 0.1, 5), bone, s * 0.1, 0.05, 0.24).rotation.z = -s * 0.15; // tusks
+	for (let i = 0; i < 3; i++) add(jaw, cone(0.013, 0.04), bone, (i - 1) * 0.04, 0.03, 0.26);
 	const arms = [];
 	for (const s of [-1, 1]) {
-		const arm = grp(torso, s * 0.23, 0.42, 0); arm.rotation.x = -0.85;
-		add(arm, R(30 + s), moss, 0, 0.02, 0, 0.1, 0.07, 0.1);
-		seg(arm, 0.34, 0.075, bark, 32 + s);
-		const el = grp(arm, 0, -0.37, 0); el.rotation.x = -0.3;
-		seg(el, 0.35, 0.062, barkDark, 34 + s);
+		const arm = grp(torso, s * 0.25, 0.42, 0); arm.rotation.x = -0.85;
+		add(arm, taper(0.35, 0.1, 0.068), skin); // the shoulder sinks into the trunk, so the arm grows out of it
+		const el = grp(arm, 0, -0.35, 0); el.rotation.x = -0.3;
+		add(el, taper(0.36, 0.068, 0.08), skin); // a thick goblin forearm
 		const hand = grp(el, 0, -0.38, 0);
-		add(hand, R(36 + s), bark, 0, 0, 0.01, 0.07, 0.05, 0.08);
-		for (let i = 0; i < 3; i++) add(hand, cached('rclaw2', () => new THREE.ConeGeometry(0.022, 0.2, 4).translate(0, -0.1, 0)), claw, (i - 1) * 0.04, -0.02, 0.04).rotation.x = 0.45;
+		add(hand, taper(0.07, 0.078, 0.062, 0.85), skin, 0, 0.02, 0.01); // the palm, one piece with the wrist
+		for (let i = 0; i < 3; i++) { const fg = add(hand, taper(0.06, 0.026, 0.02), skin, (i - 1) * 0.038, -0.05, 0.035); fg.rotation.x = 0.4; add(hand, cone(0.016, 0.04), nail, (i - 1) * 0.038, -0.11, 0.065).rotation.x = Math.PI - 0.4; }
 		arms.push({ arm, el, s, hand });
 	}
-	// weapons: a bow in the left hand (archers), or a huge spiked bone-and-stone club in the right (bruisers)
-	let weapon = null;
-	if (opts.weapon === 'bow') {
-		const wood = M(0x6b4a2a), string = M(0xe8e0c8, { roughness: 1 }), tip = M(0xdccfa6);
-		const bow = grp(arms[0].hand, 0, -0.02, 0.06); bow.rotation.set(0, Math.PI / 2, 0);
-		const limb = add(bow, cached('rbow', () => new THREE.TorusGeometry(0.46, 0.028, 4, 12, Math.PI * 0.82).rotateZ(Math.PI / 2 - Math.PI * 0.41)), wood, -0.16, 0, 0);
-		for (const k of [-1, 1]) add(bow, cone(0.035, 0.12), tip, -0.16 + Math.cos(k * Math.PI * 0.41) * 0.46, Math.sin(k * Math.PI * 0.41) * 0.46, 0).rotation.z = k * -0.6;
-		const str = add(bow, cached('rstr', () => new THREE.BoxGeometry(0.008, 1, 0.008)), string, 0.07, 0, 0, 1, 0.84, 1);
-		const arrow = grp(arms[1].hand, 0, -0.04, 0.02); // the nocked arrow, shown while drawing
-		add(arrow, cached('rarr', () => new THREE.CylinderGeometry(0.012, 0.012, 0.7, 4).rotateX(Math.PI / 2).translate(0, 0, 0.35)), wood);
-		add(arrow, cached('rarh', () => new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI / 2).translate(0, 0, 0.74)), tip);
-		arrow.visible = false;
-		weapon = { kind: 'bow', bow, str, arrow, limb };
-	} else if (opts.weapon === 'club') {
-		const wood = M(0x4a3322), stoneC = M(0x6f6a5f), band = M(0x2c2622, { metalness: 0.3, roughness: 0.6 });
-		const club = grp(arms[1].hand, 0, -0.04, 0.05); club.rotation.x = Math.PI - 0.35;
-		add(club, cached('rch', () => new THREE.CylinderGeometry(0.045, 0.06, 0.62, 6).translate(0, 0.25, 0)), wood);
-		add(club, rockGeo(1, 1, 0.25, 140), stoneC, 0, 0.78, 0, 0.2, 0.36, 0.2);
-		add(club, cached('rcb', () => new THREE.CylinderGeometry(0.2, 0.2, 0.08, 7)), band, 0, 0.55, 0);
-		add(club, cached('rcb2', () => new THREE.CylinderGeometry(0.17, 0.17, 0.07, 7)), band, 0, 1.0, 0);
-		for (let i = 0; i < 9; i++) { const a = i * 2.39, y = 0.62 + (i % 3) * 0.14; const sp = add(club, cone(0.035, 0.2), bone, Math.cos(a) * 0.18, y, Math.sin(a) * 0.18); sp.rotation.set(Math.sin(a) * 1.4, 0, -Math.cos(a) * 1.4); }
-		add(club, cone(0.05, 0.24), bone, 0, 1.18, 0);
-		weapon = { kind: 'club', club };
-	}
-	const parts = { hips, legs, torso, neck, head, jaw, arms, eye, weapon, seed: Math.random() * 100 };
+	// what it holds: a melee weapon rides the grip in the right fist; a bow sits in the left with the arrow nocked from the right
+	const grip = grp(arms[1].hand, 0, -0.04, 0.05), bowGrip = grp(arms[0].hand, 0, -0.02, 0.06), nock = grp(arms[1].hand, 0, -0.04, 0.02);
+	bowGrip.rotation.set(0, Math.PI / 2, 0);
+	const parts = { hips, legs, torso, neck, head, jaw, arms, ears, flaps, eye, weapon: null, grip, bowGrip, nock, seed: Math.random() * 100 };
+	if (opts.weapon === 'bow') rotlingHold({ parts }, 'bow');
+	else if (opts.weapon === 'club') rotlingHold({ parts }, 'slam', goblinClub());
 	const c = finish(scene, 'rotling', model, poseRotling, mats, meshes, parts);
 	model.scale.setScalar(opts.scale || 1);
 	return c;
@@ -311,45 +413,82 @@ export function makeRotling(scene, opts = {}) {
 function poseRotling(rig, dt) {
 	const e = rig.e; if (!e) return;
 	const { hips, legs, torso, neck, head, jaw, arms, seed } = e.parts;
-	const t = rig.cur.time, a = e.action;
-	const run = rig.name === 'run', moving = rig.name === 'walk' || run;
-	const mw = rig.weight('move', moving, 8, dt), crouch = rig.weight('crouch', a === 'windup', 14, dt), leap = rig.weight('leap', a === 'leap', 16, dt);
-	const f = (run ? 15 : 9) * Math.sign(rig.ts || 1), ph = t * f;
-	const stride = run ? 0.85 : 0.55;
+	const t = rig.cur.time, a = e.action, k = (e.T && e.T.scale) || 1;
+	// the body follows how it really moves: e.mv is its measured velocity in its own frame (f forward, s to its
+	// left, sp speed) and e.turn its turning rate. Steps come exactly as fast as the ground goes by, so feet don't slide.
+	const mv = e.mv || { f: 0, s: 0, sp: 0 };
+	const fw = rig.fw = damp(rig.fw ?? 0, mv.f, 10, dt), sd = rig.sd = damp(rig.sd ?? 0, mv.s, 10, dt), sp = Math.hypot(fw, sd);
+	const acc = rig.acc = damp(rig.acc ?? 0, (fw - (rig.pf ?? fw)) / Math.max(dt, 1e-3), 6, dt); rig.pf = fw;
+	const turn = rig.tn = damp(rig.tn ?? 0, e.turn || 0, 8, dt);
+	const run = sp > 3.6 * k, mw = clamp01(sp / (1.2 * k));
+	const step = (0.42 + Math.min(0.5, sp * 0.07 / k)) * k; // longer strides at speed
+	rig.ph = (rig.ph ?? 0) + dt * (sp / step) * Math.PI;
+	const ph = rig.ph, dF = sp > 0.2 ? fw / sp : 1, dS = sp > 0.2 ? sd / sp : 0;
+	const stride = Math.min(0.85, step / k / 1.05); // the swing that carries the foot one step
+	const crouch = rig.weight('crouch', a === 'windup', 14, dt), leap = rig.weight('leap', a === 'leap', 16, dt), pick = rig.weight('pick', a === 'pickup', 10, dt);
 	for (let i = 0; i < 2; i++) {
-		const L = legs[i], sg = i ? -1 : 1, sw = Math.sin(ph) * sg;
-		L.leg.rotation.x = sw * stride * mw - leap * 0.7;
-		L.knee.rotation.x = 1.45 + Math.max(0, -Math.cos(ph) * sg) * 0.6 * mw + crouch * 0.5 + leap * 0.4;
+		const L = legs[i], sg = i ? -1 : 1, sw = Math.sin(ph) * sg, side = i ? 1 : -1, lift = Math.max(0, -Math.cos(ph) * sg) * mw;
+		// a bow-legged goblin crouch: feet planted wide and turned out, knees bent and splayed outward, feet flat
+		const splay = 0.34 - mw * 0.08 + crouch * 0.08 + pick * 0.1;
+		L.leg.rotation.x = -0.15 + sw * stride * dF * mw - leap * 0.7 - pick * 0.45;
+		L.leg.rotation.z = side * splay - sw * stride * 0.6 * dS * mw; // side-steps swing the legs sideways
+		L.leg.rotation.y = side * 0.3;
+		L.knee.rotation.x = 1.7 + lift * (run ? 0.75 : 0.5) + crouch * 0.4 + leap * 0.3 + pick * 0.7;
+		L.ankle.rotation.x = -0.8 - lift * 0.3 - crouch * 0.3 - pick * 0.25;
+		L.ankle.rotation.z = -side * splay * 0.9;
 	}
-	hips.position.y = 0.6 - crouch * 0.16 + Math.abs(Math.sin(ph)) * 0.04 * mw + Math.sin(t * 2.2) * 0.01;
-	torso.rotation.x = 0.85 + crouch * 0.25 + mw * (run ? 0.2 : 0.05) - leap * 0.2 + Math.sin(t * 2.2) * 0.03;
-	torso.rotation.z = Math.sin(ph) * 0.08 * mw;
-	// twitchy head: a jerk every so often
+	// a hunched, pot-bellied stance: it leans into its speed and acceleration, back when it backs off, sideways into
+	// side-steps and turns, and waddles from foot to foot
+	hips.position.y = 0.5 - crouch * 0.1 - pick * 0.16 + Math.abs(Math.sin(ph)) * (run ? 0.07 : 0.045) * mw + Math.sin(t * 2.2) * 0.012;
+	hips.rotation.z = Math.sin(ph) * 0.1 * mw;
+	hips.rotation.y = Math.sin(ph) * 0.12 * mw * dF;
+	const lean = THREE.MathUtils.clamp(fw * 0.05 / k, -0.2, 0.3) + THREE.MathUtils.clamp(acc * 0.015 / k, -0.12, 0.15);
+	torso.rotation.x = 0.5 + lean + crouch * 0.25 - leap * 0.2 + pick * 0.6 + Math.sin(t * 2.2) * 0.03;
+	torso.rotation.z = Math.sin(ph) * 0.1 * mw - hips.rotation.z * 0.6 + THREE.MathUtils.clamp(-sd * 0.05 / k - turn * 0.06, -0.3, 0.3);
+	torso.rotation.y = -hips.rotation.y * 0.8;
+	// twitchy head that keeps looking where it's going: a jerk every so often
 	const tw = Math.sin(t * 1.7 + seed) > 0.93 ? Math.sin(t * 40) * 0.25 : 0;
 	head.rotation.z = Math.sin(t * 0.8 + seed) * 0.15 + tw;
-	neck.rotation.x = -0.45 - crouch * 0.25 - leap * 0.2;
-	jaw.rotation.x = 0.12 + Math.max(0, Math.sin(t * 3.1 + seed)) * 0.15 + crouch * 0.75 + leap * 0.9;
-	const W = e.parts.weapon;
+	head.rotation.y = THREE.MathUtils.clamp(turn * 0.15, -0.5, 0.5);
+	neck.rotation.x = -0.4 - crouch * 0.2 - leap * 0.2 - lean * 0.7 - pick * 0.2;
+	// floppy ears bounce with each step and twitch; the loincloth swings with the legs and streams back at speed
+	for (const E of e.parts.ears) { E.flop.rotation.z = E.s * (Math.abs(Math.sin(ph)) * 0.25 * mw + Math.sin(t * 2.3 + seed + E.s) * 0.06 - leap * 0.3 + crouch * 0.15); E.flop.rotation.x = -tw * 0.6 + Math.sin(ph) * 0.12 * mw + fw * 0.04; }
+	const fl = e.parts.flaps, drag = clamp01(fw / (6 * k)) * 0.5;
+	fl[0].rotation.x = -Math.max(0, Math.sin(ph)) * 0.5 * mw - leap * 0.6 - drag + Math.sin(t * 1.7 + seed) * 0.05; fl[1].rotation.x = -Math.max(0, -Math.sin(ph)) * 0.45 * mw - leap * 0.4 + drag * 0.6; fl[4].rotation.x = fl[0].rotation.x * 0.8 + Math.sin(t * 2.9) * 0.04;
+	jaw.rotation.x = 0.12 + Math.max(0, Math.sin(t * 3.1 + seed)) * 0.15 + crouch * 0.75 + leap * 0.9 + (run ? 0.15 : 0);
+	const W = e.parts.weapon, st = W && W.style;
 	// archers: stand up, push the bow out, draw the string back to the cheek; the draw is slow and obvious
 	const draw = rig.weight('draw', W && W.kind === 'bow' && a === 'draw', 10, dt), pull = W && W.kind === 'bow' && a === 'draw' ? ease(1 - e.t / (e.drawT || 1)) : 0;
-	// bruisers: heave the club up over the head, then bring it down
-	const lift = rig.weight('lift', W && W.kind === 'club' && a === 'windup', 9, dt), smash = rig.weight('smash', W && W.kind === 'club' && a === 'slam', 22, dt);
+	// melee: wind up, then strike (the AI calls these 'windup' and 'slam' for every weapon)
+	const lift = rig.weight('lift', st && a === 'windup', 9, dt), smash = rig.weight('smash', st && a === 'slam', 22, dt);
 	for (let i = 0; i < 2; i++) {
 		const A = arms[i], sg = i ? 1 : -1;
-		let ax = -0.85 - Math.sin(ph) * sg * 0.7 * mw - crouch * 0.4 * (W ? 0 : 1) - leap * 1.7 + Math.sin(t * 1.9 + i) * 0.05;
-		let az = A.s * (0.15 + crouch * 0.35 + leap * 0.3), ex = -0.3 - leap * 0.4 - mw * 0.25;
+		// long arms hanging loose in front, elbows bowed out, swinging against the legs
+		let ax = -0.7 - Math.sin(ph) * sg * (run ? 0.8 : 0.55) * mw * dF - crouch * 0.4 * (W ? 0 : 1) - leap * 1.7 + Math.sin(t * 1.9 + i) * 0.05 - pick * (i ? 0.9 : 0.3);
+		let az = A.s * (0.3 + crouch * 0.3 + leap * 0.3 + Math.max(0, sg * dS) * 0.2 * mw), ex = -0.45 - leap * 0.4 - mw * (run ? 0.6 : 0.25) + pick * (i ? 0.3 : 0);
 		if (W && W.kind === 'bow') { // left arm out straight, right arm pulled back
 			ax = lerp(ax, i ? -1.75 + pull * 0.35 : -1.95, draw); az = lerp(az, i ? 0.25 : -0.05, draw); ex = lerp(ex, i ? -1.9 * pull - 0.2 : 0, draw);
 		}
-		if (W && W.kind === 'club' && i === 1) { ax = lerp(lerp(lerp(ax, -0.5, 1 - mw * 0.5), -2.9, lift), -1.25, smash); ex = lerp(lerp(lerp(ex, -1.1, 1 - mw * 0.5), -0.9, lift), -0.15, smash); }
-		if (W && W.kind === 'club' && i === 0) { ax = lerp(ax, -1.2, lift * (1 - smash)); }
+		if (st === 'slam' && i === 1) { ax = lerp(lerp(lerp(ax, -0.5, 1 - mw * 0.5), -2.9, lift), -1.25, smash); ex = lerp(lerp(lerp(ex, -1.1, 1 - mw * 0.5), -0.9, lift), -0.15, smash); }
+		if (st === 'slam' && i === 0) ax = lerp(ax, -1.2, lift * (1 - smash));
+		if (st === 'swing' && i === 1) { ax = lerp(lerp(ax, -0.9, 0.6), -1.5, Math.max(lift, smash)); az = lerp(lerp(az, A.s * 0.3, 0.5), A.s * 1.3, lift * (1 - smash)); az = lerp(az, -A.s * 0.5, smash); ex = lerp(lerp(ex, -0.8, 0.6), -0.2, smash); }
+		if (st === 'thrust' && i === 1) { ax = lerp(lerp(ax, -0.75, 0.7), -2.2, smash); ax = lerp(ax, -0.35, lift * (1 - smash)); ex = lerp(lerp(ex, -1.35, 0.7), -1.9, lift * (1 - smash)); ex = lerp(ex, -0.05, smash); }
+		if (st === 'thrust' && i === 0) { ax = lerp(ax, -1.3, 0.6); ex = lerp(ex, -1.2, 0.6); az = lerp(az, -A.s * 0.1, 0.6); } // the off hand steadies the haft
 		A.arm.rotation.x = ax; A.arm.rotation.z = az; A.el.rotation.x = ex;
 	}
 	if (W && W.kind === 'bow') { W.arrow.visible = a === 'draw'; W.str.position.x = 0.07 + pull * 0.28 * draw; torso.rotation.x = lerp(torso.rotation.x, 0.3, draw); neck.rotation.x = lerp(neck.rotation.x, -0.05, draw); }
-	if (W && W.kind === 'club') {
+	if (st === 'slam') {
 		torso.rotation.x = lerp(lerp(torso.rotation.x, 0.25, lift), 1.0, smash);
 		// resting on the shoulder, cocked behind the head in the wind-up, then swung out past the fist into the ground
-		W.club.rotation.x = lerp(lerp(Math.PI - 0.35, Math.PI - 0.15, lift), 0.35, smash);
+		W.club.rotation.set(lerp(lerp(Math.PI - 0.35, Math.PI - 0.15, lift), 0.35, smash), 0, 0);
+	} else if (st === 'swing') {
+		// blade held out in front, drawn back across the body, then a flat sweep with the whole trunk behind it
+		torso.rotation.y = lerp(lerp(torso.rotation.y, 0.55, lift), -0.7, smash);
+		W.club.rotation.set(lerp(Math.PI / 2 + 0.35, Math.PI / 2, Math.max(lift, smash)), 0, lerp(0, -0.9, smash));
+	} else if (st === 'thrust') {
+		// point levelled forward; drawn back, then driven straight out
+		torso.rotation.x = lerp(lerp(torso.rotation.x, 0.35, lift), 0.75, smash);
+		W.club.rotation.set(Math.PI - 0.2 + lift * 0.1 - smash * 0.1, 0, 0); // along the forearm, so the point leads
 	}
 	e.model.position.y = -1.35 * (1 - ease(e.emergeK ?? 1));
 	e.model.rotation.x = (1 - (e.emergeK ?? 1)) * 0.6;

@@ -290,7 +290,7 @@ export function foliageLook(mat, scale = 0.95) {
 		float speck = pNoise( vSurfP * ${(scale * 7).toFixed(2)} );
 		diffuseColor.rgb *= mix( 1.0, mix( 0.74, 1.0, edge ) * ( 0.9 + cid * 0.2 ) * ( 0.9 + speck * 0.2 ), leaf );
 #ifdef LEAF_CORE
-		diffuseColor.rgb *= mix( 1.0, 1.55, leaf * smoothstep( 85.0, 135.0, distance( vSurfP, cameraPosition ) ) ); // far off, the core stands in for the folded-away cards
+		diffuseColor.rgb *= mix( 1.0, 2.1, leaf * smoothstep( 85.0, 135.0, distance( vSurfP, cameraPosition ) ) ); // far off, the core stands in for the folded-away cards
 #endif
 		float st = pNoise( vec3( vSurfP.x * 7.0, vSurfP.y * 0.7, vSurfP.z * 7.0 ) );
 		diffuseColor.rgb *= mix( 1.0, 0.68 + st * 0.5, 1.0 - leaf );

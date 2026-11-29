@@ -2,6 +2,7 @@
 // Every character and creature is a model from threejs.org/examples, and every enemy,
 // villager, horse and bird is an instance made with SkeletonUtils.clone().
 import * as THREE from 'three';
+import { smoothNormals, lump } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -14,7 +15,7 @@ import {
 } from './world.js';
 import { Particles, Sfx, FloatText } from './fx.js';
 import { Ultrahand } from './ultrahand.js';
-import { CREATURES, startCrumble, updateCrumble } from './creatures.js';
+import { CREATURES, startCrumble, updateCrumble, rotlingHold, goblinClub, goblinBowMesh } from './creatures.js';
 import { PAINT, HAZE, HAZE_FAR, rim, makeGrass, textureAverage } from './look.js';
 
 const $ = (id) => document.getElementById(id);
@@ -469,7 +470,7 @@ function golemArmorPiece(set, slot, D) {
 	const metal = (hex) => amat(hex, { metalness: 0.35, roughness: 0.38 }); // no environment map to reflect, so keep metals mostly diffuse
 	const cloth = (hex) => amat(hex, { roughness: 0.95, flat: true });
 	const glowM = (hex, k = 1.4) => amat(hex, { emissive: hex, emissiveIntensity: k, roughness: 0.4 });
-	const fur = (r, n = 2) => { const f = new THREE.IcosahedronGeometry(r, n), pa = f.attributes.position; for (let i = 0; i < pa.count; i++) { const k = 1 + Math.sin(i * 12.9898) * 0.08; pa.setXYZ(i, pa.getX(i) * k, pa.getY(i) * k, pa.getZ(i) * k); } f.computeVertexNormals(); return f; };
+	const fur = (r, n = 2) => { const f = new THREE.IcosahedronGeometry(r, n), pa = f.attributes.position; for (let i = 0; i < pa.count; i++) { const k = lump(pa.getX(i) / r * 2, pa.getY(i) / r * 2, pa.getZ(i) / r * 2, 3, 0.06); pa.setXYZ(i, pa.getX(i) * k, pa.getY(i) * k, pa.getZ(i) * k); } return smoothNormals(f); };
 	const ring = (r, t, m, y, sz = 0.9) => { const o = add(new THREE.TorusGeometry(r, t, 8, 28), m, V(D.bx, y, D.bz), [Math.PI / 2, 0, 0]); o.scale.y = sz; return o; };
 	const around = (n, r, y, fn) => { for (let i = 0; i < n; i++) { const a = i / n * TAU; fn(V(D.bx + Math.sin(a) * r, y, D.bz + Math.cos(a) * r * 0.9), a, i); } };
 	const yAt = (f) => D.b0 + f * D.bh, rAt = (f) => D.potR(f);
@@ -962,8 +963,11 @@ function inputDir() {
 function moveWithCollision(pos, dx, dz, r, isPlayer = false) {
 	const t = { x: pos.x + dx, z: pos.z + dz };
 	resolveCollision(t, r);
-	if (isPlayer && UH && UH.blockedAt(t.x, t.z, pos.y) && !UH.blockedAt(pos.x, pos.z, pos.y)) { // a prop is in the way: slide along it
-		if (!UH.blockedAt(t.x, pos.z, pos.y)) t.z = pos.z; else if (!UH.blockedAt(pos.x, t.z, pos.y)) t.x = pos.x; else { t.x = pos.x; t.z = pos.z; }
+	if (isPlayer && UH) { // a prop just ahead of the hero's body is in the way: push it (updatePlayer) and slide along it
+		const ml = Math.hypot(dx, dz), F = 0.42, ax = ml > 1e-6 ? dx / ml * F : 0, az = ml > 1e-6 ? dz / ml * F : 0;
+		if (ml > 1e-6 && UH.blockedAt(t.x + ax, t.z + az, pos.y) && (P.pushProp = UH.lastHit, !UH.blockedAt(pos.x, pos.z, pos.y))) {
+			if (!UH.blockedAt(t.x + Math.sign(dx) * F, pos.z, pos.y)) t.z = pos.z; else if (!UH.blockedAt(pos.x, t.z + Math.sign(dz) * F, pos.y)) t.x = pos.x; else { t.x = pos.x; t.z = pos.z; }
+		}
 	}
 	if (Math.abs(pos.x) > HALF || Math.abs(pos.z) > HALF) { // inside a cave chamber
 		const c = caveAt(pos.x, pos.z);
@@ -1016,7 +1020,24 @@ function updatePlayer(dt) {
 	if (setBonus() === 'frost' && P.biome && P.biome.id === 'snow' && !P.climbing) speed *= 1.25;
 	if (P.charge) speed *= 0.35;
 	if (P.gliding) speed = 10;
-	if (UH && UH.held) speed *= 0.7;
+	if (UH && UH.held) speed *= THREE.MathUtils.clamp(0.88 - UH.held.K.mass / 300, 0.45, 0.85); // carrying something heavy slows you down
+	// ---- pushing: walking into a prop shoves it; how fast depends on how heavy it is, and heavy things cost stamina
+	P.pushing = null;
+	if (UH && P.pushProp && inp.moving && P.onGround && !P.gliding && !A.active && !UH.held) {
+		const pr = P.pushProp, bp = pr.body.position, ox = bp.x - p.x, oz = bp.z - p.z, ol = Math.hypot(ox, oz) || 1;
+		if ((inp.x * ox + inp.z * oz) / ol > 0.35) {
+			const info = UH.pushInfo(pr);
+			if (info.k > 0 && !P.exhausted) {
+				speed *= info.k; UH.push(pr, inp.x, inp.z, speed, dt); P.pushing = pr;
+				if (info.drain) {
+					P.stamina -= info.drain * dt * (P.buffs.endure > 0 ? 0.5 : 1); P.staminaDelay = 0.8;
+					if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; log('😮‍💨 Too tired to keep pushing!', '#ffb27a'); }
+				}
+				hint('push', `💪 Walk into a prop to push it. Crates and planks slide easily; a <b>boulder</b> or <b>stone slab</b> is heavy: slow going, and it costs <b>stamina</b>.`);
+			} else if (info.k === 0) hint('pushheavy', '🪨 That is far too heavy to push. Try <b>Ultrahand</b>, or take it apart.');
+		}
+	}
+	P.pushProp = null; // set again by moveWithCollision when you bump into a prop
 	if (A.active) speed *= 0.22;
 	let tvx = inp.x * speed, tvz = inp.z * speed;
 	if (P.gliding && !inp.moving) { tvx = Math.sin(P.yaw) * 4; tvz = Math.cos(P.yaw) * 4; }
@@ -1556,6 +1577,9 @@ const WEAPONS = {
 	frost: { name: 'Frostfang Spear', kind: 'spear', mult: 2.0, reach: 1.7, speed: 1.1, dur: 30, tier: 2, element: 'ice' },
 	warblade: { name: "Vex's Warblade", kind: 'great', mult: 3.6, reach: 1.3, speed: 0.8, dur: 70, tier: 3, element: 'fire', wide: true },
 	mossmaul: { name: 'Mossheart Maul', kind: 'club', mult: 3.3, reach: 1.1, speed: 0.75, dur: 80, tier: 3, wide: true },
+	// the Rotlings' own weapons, dropped when they fall (you can't shoot the bow, but it makes a light club)
+	spikedclub: { name: 'Spiked Rotling Club', kind: 'club', mult: 2.3, reach: 1.0, speed: 0.75, dur: 24, tier: 1, wide: true, goblin: true },
+	rotbow: { name: 'Rotling Bow', kind: 'club', mult: 0.9, reach: 0.5, speed: 1.1, dur: 8, tier: 0, goblin: true },
 };
 const MAX_WEAPONS = 5;
 // little pictures of each weapon, rendered once from its 3D model
@@ -1588,46 +1612,70 @@ function weaponMats() {
 	const wood = ASSETS.chairMats && ASSETS.chairMats['wood Brown'];
 	wmat.wood = wood ? prepMat(wood) : new THREE.MeshStandardMaterial({ color: 0x6b4a2f });
 	wmat.grip = ASSETS.chairMats && ASSETS.chairMats['wood Black'] ? prepMat(ASSETS.chairMats['wood Black']) : new THREE.MeshStandardMaterial({ color: 0x222 });
-	wmat.bark = new THREE.MeshStandardMaterial({ color: 0x6a4a30, roughness: 1, flatShading: true });
+	wmat.bark = new THREE.MeshStandardMaterial({ color: 0x6a4a30, roughness: 1 });
 	return wmat;
 }
+// ---- smooth weapon shapes
+// a blade swept along +Y: a lens-shaped cross-section (sharp edges, thick spine) whose width follows `prof(t)` (t 0..1)
+function bladeGeo(len, wid, thick, prof = (t) => 1 - Math.pow(Math.max(0, (t - 0.72) / 0.28), 1.6), rings = 24, around = 12) {
+	const pos = [], idx = [];
+	for (let j = 0; j <= rings; j++) {
+		const t = j / rings, w = Math.max(0.0005, wid * 0.5 * prof(t)), th = thick * 0.5 * Math.max(0.15, Math.min(1, prof(t) * 1.4));
+		for (let i = 0; i < around; i++) { const a = i / around * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a); pos.push(c * w, t * len, Math.sign(sn) * Math.pow(Math.abs(sn), 1.6) * th); }
+	}
+	for (let j = 0; j < rings; j++) for (let i = 0; i < around; i++) { const a = j * around + i, b = j * around + (i + 1) % around, c = a + around, d = b + around; idx.push(a, b, d, a, d, c); }
+	const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+	g.computeVertexNormals(); return g;
+}
+// a round profile spun around +Y (a haft, a club, a pommel): pts are [radius, y]
+function spun(pts, seg = 16) { return new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg); }
 // a weapon model with the grip at the origin and the business end along +Y
 function weaponMesh(id) {
 	const M = weaponMats(), W = WEAPONS[id], g = new THREE.Group();
 	const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
-	const sword = (len, wid, bladeM, guardM) => {
-		add(new THREE.CylinderGeometry(0.028, 0.028, 0.2, 6), M.grip, 0, -0.04, 0);
-		add(new THREE.SphereGeometry(0.04, 6, 4), guardM, 0, -0.15, 0);
-		add(new THREE.BoxGeometry(wid * 3.2, 0.045, 0.06), guardM, 0, 0.08, 0);
-		add(new THREE.BoxGeometry(wid, len, 0.022), bladeM, 0, 0.1 + len / 2, 0);
-		add(new THREE.ConeGeometry(wid * 0.72, wid * 1.6, 4).rotateY(Math.PI / 4).scale(1, 1, 0.3), bladeM, 0, 0.1 + len + wid * 0.8, 0);
+	const sword = (len, wid, bladeM, guardM, curve = 0) => {
+		// wrapped grip, a round pommel, a swept crossguard with ball ends, then the tapered blade
+		add(spun([[0.001, -0.15], [0.03, -0.14], [0.026, -0.1], [0.03, -0.05], [0.026, 0.0], [0.03, 0.05], [0.001, 0.06]]), M.grip, 0, 0, 0);
+		add(new THREE.SphereGeometry(0.042, 16, 10).scale(1, 0.8, 1), guardM, 0, -0.165, 0);
+		const gw = wid * 3.2;
+		add(new THREE.CapsuleGeometry(0.024, gw, 6, 12).rotateZ(Math.PI / 2), guardM, 0, 0.08, 0);
+		add(new THREE.SphereGeometry(0.03, 12, 8), guardM, 0, 0.08, 0).scale.set(1.6, 1.3, 1.2);
+		for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.032, 12, 8), guardM, s * (gw / 2 + 0.02), 0.095, 0);
+		const bl = add(bladeGeo(len + wid * 1.2, wid, 0.026), bladeM, 0, 0.09, 0);
+		if (curve) bl.rotation.z = curve;
 	};
-	if (id === 'mossmaul') { // a root-bound haft with a chunk of the warden's heart-stone for a head
-		add(new THREE.CylinderGeometry(0.04, 0.035, 0.95, 6), M.bark, 0, 0.32, 0);
-		add(new THREE.IcosahedronGeometry(0.17, 0).scale(1.3, 1, 1), new THREE.MeshStandardMaterial({ color: 0x6f6a5f, roughness: 0.95, flatShading: true }), 0, 0.82, 0);
-		add(new THREE.IcosahedronGeometry(0.15, 0).scale(1.35, 0.5, 1.1), new THREE.MeshStandardMaterial({ color: 0x4d6a26, roughness: 1, flatShading: true }), 0, 0.92, 0);
-		add(new THREE.OctahedronGeometry(0.07, 0), new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xff8a1a, emissiveIntensity: 2 }), 0, 0.8, 0.15);
-		add(new THREE.TorusGeometry(0.045, 0.014, 5, 10).rotateX(Math.PI / 2), M.bark, 0, 0.62, 0);
-	} else if (W.kind === 'club') {
-		add(new THREE.CylinderGeometry(0.05, 0.035, 0.85, 6), M.bark, 0, 0.3, 0);
-		add(new THREE.CylinderGeometry(0.015, 0.025, 0.25, 5).rotateZ(0.7), M.bark, 0.07, 0.45, 0);
-		add(new THREE.IcosahedronGeometry(0.07, 0), new THREE.MeshStandardMaterial({ color: 0x4f8a35, flatShading: true }), 0.15, 0.55, 0);
+	if (id === 'spikedclub') g.add(goblinClub());
+	else if (id === 'rotbow') g.add(goblinBowMesh());
+	else if (id === 'mossmaul') { // a root-bound haft with a chunk of the warden's heart-stone for a head
+		add(spun([[0.001, -0.15], [0.04, -0.14], [0.034, 0.2], [0.042, 0.5], [0.036, 0.8], [0.001, 0.82]]), M.bark, 0, 0, 0);
+		add(new THREE.DodecahedronGeometry(0.17, 0).scale(1.3, 1, 1), new THREE.MeshStandardMaterial({ color: 0x6f6a5f, roughness: 0.95 }), 0, 0.82, 0);
+		add(new THREE.SphereGeometry(0.15, 16, 10).scale(1.35, 0.45, 1.1), new THREE.MeshStandardMaterial({ color: 0x4d6a26, roughness: 1 }), 0, 0.93, 0);
+		add(new THREE.SphereGeometry(0.07, 14, 10), new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xff8a1a, emissiveIntensity: 2 }), 0, 0.8, 0.15);
+		add(new THREE.TorusGeometry(0.045, 0.014, 8, 20).rotateX(Math.PI / 2), M.bark, 0, 0.62, 0);
+	} else if (W.kind === 'club') { // a branch that swells toward the end, with a stub and a few leaves
+		add(spun([[0.001, -0.14], [0.034, -0.13], [0.03, 0.1], [0.04, 0.4], [0.058, 0.62], [0.05, 0.72], [0.001, 0.75]]), M.bark, 0, 0, 0);
+		add(new THREE.CylinderGeometry(0.012, 0.025, 0.25, 10).rotateZ(0.7), M.bark, 0.07, 0.45, 0);
+		add(new THREE.SphereGeometry(0.07, 14, 10).scale(1, 0.6, 1.2), new THREE.MeshStandardMaterial({ color: 0x4f8a35 }), 0.15, 0.55, 0);
 	} else if (id === 'rusty') sword(0.62, 0.075, M.rust, M.rust);
 	else if (id === 'soldier') sword(0.72, 0.08, M.steel, M.gold);
 	else if (id === 'ember') { sword(0.75, 0.085, M.ember, M.dark); }
-	else if (id === 'warblade') { sword(1.05, 0.13, M.red, M.gold); add(new THREE.OctahedronGeometry(0.05, 0), M.ember, 0, 0.08, 0.04); }
+	else if (id === 'warblade') { sword(1.05, 0.13, M.red, M.gold); add(new THREE.SphereGeometry(0.045, 14, 10), M.ember, 0, 0.08, 0.035); }
 	else if (W.kind === 'spear') {
-		add(new THREE.CylinderGeometry(0.022, 0.022, 1.7, 6), id === 'frost' ? M.steel : M.wood, 0, 0.35, 0);
-		add(new THREE.ConeGeometry(0.06, 0.28, 4), id === 'frost' ? M.ice : M.steel, 0, 1.34, 0);
-		add(new THREE.TorusGeometry(0.035, 0.012, 5, 10).rotateX(Math.PI / 2), M.gold, 0, 1.19, 0);
-		if (id === 'frost') for (const s of [-1, 1]) add(new THREE.ConeGeometry(0.03, 0.16, 4).rotateZ(s * 2.2), M.ice, s * 0.07, 1.2, 0);
+		add(spun([[0.001, -0.5], [0.022, -0.49], [0.02, 0.4], [0.022, 1.18], [0.001, 1.2]], 12), id === 'frost' ? M.steel : M.wood, 0, 0, 0);
+		add(bladeGeo(0.32, 0.11, 0.035, (t) => Math.sin(Math.min(1, t * 1.25) * Math.PI * 0.5 + 0.3) * (1 - Math.pow(t, 3))), id === 'frost' ? M.ice : M.steel, 0, 1.18, 0);
+		add(new THREE.TorusGeometry(0.03, 0.012, 8, 20).rotateX(Math.PI / 2), M.gold, 0, 1.19, 0);
+		if (id === 'frost') for (const s of [-1, 1]) add(new THREE.ConeGeometry(0.03, 0.16, 12).rotateZ(s * 2.2), M.ice, s * 0.07, 1.2, 0);
 	} else if (W.kind === 'axe') {
-		add(new THREE.CylinderGeometry(0.03, 0.035, 1.0, 6), M.wood, 0, 0.32, 0);
-		add(new THREE.BoxGeometry(0.34, 0.3, 0.035), M.steel, 0.16, 0.68, 0);
-		add(new THREE.CylinderGeometry(0.15, 0.15, 0.036, 12, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(-Math.PI / 2), M.steel, 0.33, 0.68, 0);
-		add(new THREE.ConeGeometry(0.05, 0.14, 4).rotateZ(Math.PI / 2), M.dark, -0.06, 0.68, 0);
+		add(spun([[0.001, -0.18], [0.035, -0.17], [0.03, 0.3], [0.034, 0.75], [0.03, 0.82], [0.001, 0.83]], 12), M.wood, 0, 0, 0);
+		// a crescent bit, bevelled so its faces round over toward the edge
+		const sh = new THREE.Shape();
+		sh.moveTo(-0.04, -0.07); sh.quadraticCurveTo(0.12, -0.08, 0.2, -0.17); sh.quadraticCurveTo(0.36, 0, 0.2, 0.17); sh.quadraticCurveTo(0.12, 0.08, -0.04, 0.07); sh.closePath();
+		const bit = new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 4, curveSegments: 16 }).translate(0, 0, -0.006);
+		add(bit, M.steel, 0.02, 0.68, 0);
+		add(new THREE.CapsuleGeometry(0.04, 0.1, 6, 12), M.dark, 0, 0.68, 0);
+		add(new THREE.ConeGeometry(0.035, 0.12, 12).rotateZ(Math.PI / 2), M.dark, -0.08, 0.68, 0);
 	}
-	const tip = new THREE.Object3D(); tip.position.y = W.kind === 'spear' ? 1.4 : id === 'mossmaul' ? 0.95 : W.kind === 'club' ? 0.7 : W.kind === 'axe' ? 0.75 : id === 'warblade' ? 1.2 : 0.85; g.add(tip); g.userData.tip = tip;
+	const tip = new THREE.Object3D(); tip.position.y = W.kind === 'spear' ? 1.4 : id === 'spikedclub' ? 1.2 : id === 'rotbow' ? 0.4 : id === 'mossmaul' ? 0.95 : W.kind === 'club' ? 0.7 : W.kind === 'axe' ? 0.75 : id === 'warblade' ? 1.2 : 0.85; g.add(tip); g.userData.tip = tip;
 	return g;
 }
 function curWeapon() { const w = P.weapons[P.wi]; return w ? { ...WEAPONS[w.id], id: w.id, inst: w } : null; }
@@ -1731,7 +1779,7 @@ function updateGroundWeapons(dt) {
 function randomWeaponFor(tier, biome) {
 	if (biome === 'snow' && Math.random() < 0.4) return 'frost';
 	if (biome === 'ash' && Math.random() < 0.4) return 'ember';
-	const pool = Object.keys(WEAPONS).filter(k => WEAPONS[k].tier <= tier && k !== 'warblade' && k !== 'mossmaul');
+	const pool = Object.keys(WEAPONS).filter(k => WEAPONS[k].tier <= tier && k !== 'warblade' && k !== 'mossmaul' && !WEAPONS[k].goblin);
 	const weighted = pool.flatMap(k => Array(WEAPONS[k].tier === tier ? 3 : 1).fill(k));
 	return weighted[Math.floor(Math.random() * weighted.length)];
 }
@@ -1799,8 +1847,8 @@ function headPiece(set) { // unit sphere = the head; y = 0.45 is about the brow
 		for (const sd of [-1, 1]) { const t = add(new THREE.ConeGeometry(0.12, 0.6, 6), amat(S.color, { roughness: 0.9 }), sd * 0.15, Y - 0.1, -1.15); t.rotation.x = -2.3; t.rotation.z = sd * 0.3; }
 	} else if (set === 'frost') {
 		const fur = new THREE.IcosahedronGeometry(1.12, 2), pa = fur.attributes.position;
-		for (let i = 0; i < pa.count; i++) { const sc = 1 + Math.sin(i * 12.9898) * 0.05; pa.setXYZ(i, pa.getX(i) * sc, Math.max(pa.getY(i), 0) * sc * 0.85, pa.getZ(i) * sc); }
-		fur.computeVertexNormals(); add(fur, amat(S.color, { roughness: 1, flat: true }), 0, Y, 0);
+		for (let i = 0; i < pa.count; i++) { const sc = lump(pa.getX(i) * 2, pa.getY(i) * 2, pa.getZ(i) * 2, 5, 0.05); pa.setXYZ(i, pa.getX(i) * sc, Math.max(pa.getY(i), 0) * sc * 0.85, pa.getZ(i) * sc); }
+		smoothNormals(fur); add(fur, amat(S.color, { roughness: 1, flat: true }), 0, Y, 0);
 		add(new THREE.TorusGeometry(1.1, 0.13, 8, 32).rotateX(Math.PI / 2), amat(S.trim, { roughness: 1 }), 0, Y + 0.02, 0);
 		add(new THREE.SphereGeometry(0.24, 10, 8), amat(S.color, { roughness: 1, flat: true }), 0, Y + 1.0, 0);
 	} else if (set === 'ember') {
@@ -3000,9 +3048,8 @@ const ETYPES = {
 };
 function spawnEnemy(type, x, z, opts = {}) {
 	const T = ETYPES[type], tier = opts.tier || 0;
-	const clubbed = type === 'ghoul' && Math.random() < 0.2; // some plain Rotlings carry the big spiked club too
-	const c = CREATURES[T.proc](scene, { tier, weapon: clubbed ? 'club' : T.weapon, scale: T.scale, pal: type === 'colossus' ? opts.variant : T.pal, ...opts });
-	const hpMul = type === 'boss' || T.boss ? 1 : 1 + tier * 0.45, dmgMul = type === 'boss' || T.boss ? 1 : (1 + tier * 0.3) * (clubbed ? 1.25 : 1);
+	const c = CREATURES[T.proc](scene, { tier, scale: T.scale, pal: type === 'colossus' ? opts.variant : T.pal, ...opts, weapon: undefined });
+	const hpMul = type === 'boss' || T.boss ? 1 : 1 + tier * 0.45, dmgMul = type === 'boss' || T.boss ? 1 : 1 + tier * 0.3;
 	const e = {
 		...c, type, T, tier, hp: Math.round(T.hp * hpMul), maxHp: Math.round(T.hp * hpMul), dmg: T.dmg * dmgMul,
 		level: type === 'boss' ? 15 : 1 + tier * 2 + Math.floor(Math.random() * 2),
@@ -3016,9 +3063,113 @@ function spawnEnemy(type, x, z, opts = {}) {
 	if (c.proc) { c.anim.e = e; if (T.init) T.init(e, opts); }
 	else for (const m of c.mats) rim(m, 0.8);
 	c.anim.play('idle'); c.anim.cur.time = Math.random() * 2;
+	if (T.proc === 'rotling') { // archers carry bows and bruisers spiked clubs; plain Rotlings may carry anything, or nothing
+		const held = opts.held !== undefined ? opts.held : T.weapon === 'bow' ? 'rotbow' : T.weapon === 'club' ? 'spikedclub'
+			: Math.random() < 0.2 ? 'spikedclub' : Math.random() < 0.3 ? randomWeaponFor(Math.min(2, tier), biomeAt(x, z).biome.id) : null;
+		if (held) armRotling(e, held);
+	}
 	if (opts.camp) opts.camp.enemies.push(e);
 	enemies.push(e);
 	return e;
+}
+
+// ---- what a Rotling holds. Any weapon in the game can be held: it shows in the goblin's fist, sets how it fights
+// (a bow makes it an archer; clubs, axes and greatswords are heaved overhead, swords swept, spears thrust), wears
+// out as it lands hits, and falls to the ground when the goblin dies. Unarmed goblins go and pick weapons up.
+function heldStyle(id) { const k = WEAPONS[id].kind; return id === 'rotbow' ? 'bow' : k === 'sword' ? 'swing' : k === 'spear' ? 'thrust' : 'slam'; }
+function armRotling(e, id, dur) {
+	if (!id) { rotlingHold(e, null); e.held = null; e.ai = null; return; }
+	const style = heldStyle(id);
+	rotlingHold(e, style, style === 'bow' ? null : weaponMesh(id));
+	e.held = { id, dur: dur ?? WEAPONS[id].dur, style };
+	e.ai = style === 'bow' ? archerAI : meleeAI;
+}
+function dropHeld(e) {
+	if (!e.held) return;
+	const p = e.root.position;
+	spawnGroundWeapon(e.held.id, p.x + Math.sin(e.yaw + 1.2) * 0.8, p.z + Math.cos(e.yaw + 1.2) * 0.8, e.held.dur, 180);
+	armRotling(e, null);
+}
+function wearHeld(e) { // a landed hit wears the weapon; when it breaks the goblin is left bare-handed
+	if (!e.held || e.type === 'bruiser' || e.held.style === 'bow') return;
+	if (--e.held.dur > 0) return;
+	const p = e.root.position;
+	particles.emit({ x: p.x, y: e.y + 1, z: p.z }, { count: 16, color: 0xcfc6b0, speed: 4, life: 0.5, size: 0.3, gravity: 10 });
+	sfx.thud(0.6, Math.hypot(p.x - P.pos.x, p.z - P.pos.z));
+	armRotling(e, null);
+}
+// an unarmed Rotling that spots a weapon on the ground runs over, crouches and grabs it
+function seekWeapon(e, dt) {
+	if (e.held || e.dead || e.hidden || e.T.proc !== 'rotling' || e.frozenT > 0 || e.stagger > 0) return null;
+	if (e.action && e.action !== 'pickup') return null;
+	const pos = e.root.position;
+	if (e.seek && (!groundWeapons.includes(e.seek) || e.seek.claim !== e)) { e.seek = null; if (e.action === 'pickup') e.action = null; }
+	if (!e.seek && (e.seekCd = (e.seekCd ?? Math.random()) - dt) <= 0) {
+		e.seekCd = 0.6;
+		let best = null, bd = 14;
+		for (const gw of groundWeapons) {
+			if (gw.claim && gw.claim !== e && !gw.claim.dead && gw.claim.seek === gw) continue;
+			const d = Math.hypot(gw.x - pos.x, gw.z - pos.z); if (d < bd) { bd = d; best = gw; }
+		}
+		if (best) { e.seek = best; best.claim = e; }
+	}
+	const gw = e.seek; if (!gw) return null;
+	const wx = gw.x - pos.x, wz = gw.z - pos.z, wd = Math.hypot(wx, wz);
+	if (e.action === 'pickup') {
+		if ((e.t -= dt) <= 0) {
+			e.action = null; e.seek = null;
+			const i = groundWeapons.indexOf(gw);
+			if (i >= 0) { groundWeapons.splice(i, 1); scene.remove(gw.mesh); armRotling(e, gw.id, gw.dur); e.cd = Math.max(e.cd, 0.6); sfx.hiss(Math.hypot(pos.x - P.pos.x, pos.z - P.pos.z)); }
+		}
+		return { mvx: e.kx, mvz: e.kz, face: Math.atan2(wx, wz), anim: 'idle', ts: 1 };
+	}
+	if (wd < 0.8) { e.action = 'pickup'; e.t = 0.55; return { mvx: e.kx, mvz: e.kz, face: Math.atan2(wx, wz), anim: 'idle', ts: 1 }; }
+	const sp = e.aggro ? e.T.run : e.T.walk * 1.4;
+	return { mvx: e.kx + wx / wd * sp, mvz: e.kz + wz / wd * sp, face: Math.atan2(wx, wz), anim: e.aggro ? 'run' : 'walk', ts: 1 };
+}
+// a Rotling with a picked-up melee weapon: close in, wind up, strike; reach, timing and the shape of the blow
+// come from the weapon (overhead slams hit the ground in front, sword sweeps an arc, spears a long narrow line)
+const STRIKE = {
+	slam: { range: 3.4, wind: 0.8, swing: 0.42, hitAt: 0.3, rec: 0.85, lunge: 5, reach: 1.6, r: 1.8, knock: 12 },
+	swing: { range: 2.8, wind: 0.5, swing: 0.32, hitAt: 0.2, rec: 0.6, lunge: 4, reach: 0.9, r: 1.5, knock: 8 },
+	thrust: { range: 3.8, wind: 0.5, swing: 0.3, hitAt: 0.18, rec: 0.6, lunge: 9, reach: 1.9, r: 1.0, knock: 9 },
+};
+function meleeAI(e, dt, dx, dz, dist, mvx, mvz) {
+	if (!e.held || e.held.style === 'bow') return ghoulAI(e, dt, dx, dz, dist, mvx, mvz);
+	if (e.held.style === 'slam' && e.type === 'bruiser') return bruiserAI(e, dt, dx, dz, dist, mvx, mvz);
+	if (!e.aggro) { if (e.action !== 'pickup') e.action = null; return null; }
+	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1), s = e.T.scale || 1, S = STRIKE[e.held.style], W = WEAPONS[e.held.id];
+	let face = Math.atan2(dx, dz), anim = 'idle';
+	e.t -= dt;
+	if (e.action === 'windup') {
+		mvx *= 0.25; mvz *= 0.25;
+		if (P.perfectT > 0 && dist < S.range) triggerFlurry();
+		if (e.t < 0.25 && !e.glinted) { e.glinted = true; const h = { x: pos.x + Math.sin(e.yaw) * 0.6 * s, y: e.y + 1.2 * s, z: pos.z + Math.cos(e.yaw) * 0.6 * s }; particles.emit(h, { count: 10, color: 0xffffff, speed: 1.3, life: 0.3, size: 0.5 }); }
+		if (e.t <= 0) { e.action = 'slam'; e.t = S.swing; e.hitDone = false; e.glinted = false; }
+	} else if (e.action === 'slam') {
+		face = null;
+		const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
+		if (e.t > S.hitAt) { mvx += fx * S.lunge; mvz += fz * S.lunge; }
+		if (!e.hitDone && e.t < S.hitAt) {
+			e.hitDone = true;
+			const ix = pos.x + fx * S.reach * s, iz = pos.z + fz * S.reach * s, iy = getHeight(ix, iz);
+			if (e.held.style === 'slam') { dust.ring({ x: ix, y: iy + 0.2, z: iz }, 0.5, { count: 18, color: 0x8a7a60, size: 0.9, life: 0.6, out: 6, alpha: 0.6 }); sfx.thud(1.1, dist); }
+			else sfx.whoosh();
+			// slams and thrusts hit a spot in front; a sweep hits anything in a wide arc ahead
+			const px = P.pos.x - pos.x, pz = P.pos.z - pos.z, pd = Math.hypot(px, pz) || 1, ahead = (px * fx + pz * fz) / pd;
+			const hit = e.held.style === 'swing' ? pd < (S.reach + S.r) * s && ahead > -0.1 : Math.hypot(P.pos.x - ix, P.pos.z - iz) < S.r * s;
+			if (hit && Math.abs(P.pos.y - iy) < 1.6) { hurtPlayer(Math.round(e.dmg * THREE.MathUtils.clamp(W.mult / 1.5, 0.8, 2.2)), pos.x, pos.z, S.knock); wearHeld(e); }
+		}
+		if (e.t <= 0) { e.action = 'recover'; e.t = S.rec; }
+	} else if (e.action === 'recover') {
+		face = null; if (e.t <= 0) e.action = null;
+	} else {
+		if (Math.random() < dt * 0.6) e.strafe *= -1;
+		if (dist > S.range * 0.8 * s) { const weave = dist > 6 ? 0.35 : 0.1; mvx += (nx - nz * e.strafe * weave) * e.T.run; mvz += (nz + nx * e.strafe * weave) * e.T.run; anim = 'run'; }
+		else { mvx += -nz * e.strafe * e.T.walk * 0.6; mvz += nx * e.strafe * e.T.walk * 0.6; anim = 'walk'; }
+		if (dist < S.range * s && e.cd <= 0 && Math.abs(P.pos.y - e.y) < 2) { e.action = 'windup'; e.t = Math.max(0.35, S.wind / W.speed - e.tier * 0.04); e.cd = rand(1.5, 2.6) / W.speed; }
+	}
+	return { mvx, mvz, face, anim, ts: 1 };
 }
 
 function aggro(e) {
@@ -3064,7 +3215,9 @@ function killEnemy(e) {
 	for (let i = 0; i < coins; i++) dropPickup('gold', e.root.position, Math.ceil(g / coins));
 	if (Math.random() < 0.1 || e.type === 'boss') dropPickup('potion', e.root.position, 1);
 	if (Math.random() < (e.type === 'bruiser' ? 0.6 : 0.3)) { addItem('meat', 1); ftext.add({ x: e.root.position.x, y: e.y + 2.5, z: e.root.position.z }, '+1 Raw Meat', 'heal', 0.8); }
-	const wChance = e.type === 'boss' ? 1 : e.T.wdrop ?? 0.22;
+	// a Rotling drops whatever it was holding; anything else may drop a weapon by chance
+	const wasHolding = !!e.held; dropHeld(e);
+	const wChance = e.type === 'boss' ? 1 : wasHolding ? 0 : e.T.wdrop ?? 0.22;
 	if (Math.random() < wChance) {
 		const id = e.type === 'boss' ? 'warblade' : e.type === 'bruiser' && Math.random() < 0.5 ? 'cleaver' : e.type === 'archer' && Math.random() < 0.4 ? 'spear' : randomWeaponFor(Math.min(2, e.tier), biomeAt(e.root.position.x, e.root.position.z).biome.id);
 		spawnGroundWeapon(id, e.root.position.x + rand(-1, 1), e.root.position.z + rand(-1, 1), undefined, 180);
@@ -3100,7 +3253,7 @@ function updateEnemy(e, dt) {
 	e.root.visible = dist < 170;
 	e.cd -= dt; e.stagger -= dt; e.flash -= dt;
 	updateElements(e, dt); if (e.dead) return;
-	flashMats(e.mats, e.flash > 0 ? 0xffffff : e.frozenT > 0 ? 0x55bbff : e.action === 'windup' && !e.T.weapon ? 0xff2200 : null); // armed Rotlings warn with a glint instead
+	flashMats(e.mats, e.flash > 0 ? 0xffffff : e.frozenT > 0 ? 0x55bbff : e.action === 'windup' && !e.held ? 0xff2200 : null); // armed Rotlings warn with a glint instead
 
 	// physics
 	const kd = Math.exp(-6 * dt); e.kx *= kd; e.kz *= kd;
@@ -3113,10 +3266,11 @@ function updateEnemy(e, dt) {
 		if (e.type === 'boss') $('bossbar').classList.add('hidden');
 	}
 
-	let custom = null;
-	if (e.T.ai && (e.aggro || e.T.aiIdle || e.action === 'emerge' || e.action === 'burrow')) {
+	let custom = seekWeapon(e, dt);
+	const ai = e.ai || e.T.ai;
+	if (!custom && ai && (e.aggro || e.T.aiIdle || e.action === 'emerge' || e.action === 'burrow')) {
 		if (e.frozenT > 0 || (e.stagger > 0 && !e.T.heavy && !e.T.fly)) custom = { mvx, mvz, face: null, anim: 'idle', ts: 1 };
-		else custom = e.T.ai(e, dt, dx, dz, dist, mvx, mvz);
+		else custom = ai(e, dt, dx, dz, dist, mvx, mvz);
 	}
 	if (custom) ({ mvx, mvz, face, anim, ts } = custom);
 	else if (e.aggro && e.stagger > 0) { anim = 'idle'; }
@@ -3139,6 +3293,7 @@ function updateEnemy(e, dt) {
 	}
 
 	// apply movement
+	const ox = pos.x, oz = pos.z, oyaw = e.yaw;
 	if (mvx || mvz) {
 		const np = moveWithCollision(pos, mvx * dt, mvz * dt, e.T.radius);
 		if (!np.blocked) { pos.x = np.x; pos.z = np.z; }
@@ -3149,6 +3304,11 @@ function updateEnemy(e, dt) {
 	pos.y = e.y;
 	if (face !== null) e.yaw = lerpAngle(e.yaw, face, 1 - Math.exp(-10 * dt));
 	e.root.rotation.y = e.yaw;
+	if (e.proc && dt > 0) { // how it really moved this frame, in its own frame, so its body can match it
+		const vx = (pos.x - ox) / dt, vz = (pos.z - oz) / dt, sy = Math.sin(e.yaw), cy = Math.cos(e.yaw);
+		e.mv = { f: vx * sy + vz * cy, s: vx * cy - vz * sy, sp: Math.hypot(vx, vz) };
+		let dy = e.yaw - oyaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); e.turn = dy / dt;
+	}
 	e.anim.play(anim, { ts, fade: 0.2 });
 	tickAnim(e, dt, dist);
 }
@@ -3233,7 +3393,7 @@ function updatePatrols(dt) {
 // ============================================================== projectiles, shockwaves, pickups
 const projectiles = [];
 const projGeo = new THREE.SphereGeometry(1, 12, 8);
-const rockProjGeo = new THREE.IcosahedronGeometry(1, 0), rockProjMat = new THREE.MeshStandardMaterial({ color: 0x6a645a, roughness: 0.95, flatShading: true });
+const rockProjGeo = new THREE.DodecahedronGeometry(1, 0), rockProjMat = new THREE.MeshStandardMaterial({ color: 0x6a645a, roughness: 0.95, flatShading: true });
 const projMats = {};
 // an arrow: a shaft, a bone head and pale fletching, pointing down +z
 const arrowGeo = (() => {
@@ -4227,7 +4387,7 @@ function setUltrahandUI() {
 	h.classList.toggle('hidden', !UHS.aiming);
 	h.innerHTML = UH && UH.held
 		? (UH.glueTarget ? '<span class="kbd">E</span> <b style="color:#c8ff4a">GLUE</b> · ' : '') + '<span class="kbd">LMB</span> let go · <span class="kbd">Wheel</span> push / pull · <span class="kbd">RMB</span> turn · <span class="kbd">Shift</span>+<span class="kbd">RMB</span> tip' + (UH.held.parts.length > 1 ? ' · <span class="kbd">X</span> separate' : '')
-		: UH && UH.target ? `<span class="kbd">LMB</span> lift the ${UH.target.kind} · <span class="kbd">F</span> put away` : 'Aim at a crate, plank, log or boulder · <span class="kbd">F</span> put away';
+		: UH && UH.target ? `<span class="kbd">LMB</span> lift the ${UH.target.parts.length > 1 ? 'contraption' : UH.target.kind} <span style="opacity:.75">(${UH.weightWord(UH.target)})</span> · <span class="kbd">F</span> put away` : 'Aim at a crate, plank, log or boulder · <span class="kbd">F</span> put away';
 }
 function toggleUltrahand() {
 	if (!UH || P.dead) return;
@@ -4752,4 +4912,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { THREE_M4: THREE.Matrix4, HOUSES, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
