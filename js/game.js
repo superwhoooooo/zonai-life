@@ -15,8 +15,9 @@ import {
 } from './world.js';
 import { Particles, Sfx, FloatText } from './fx.js';
 import { Ultrahand } from './ultrahand.js';
+import { Cues } from './cues.js';
 import { CREATURES, startCrumble, updateCrumble, rotlingHold, goblinClub, goblinBowMesh } from './creatures.js';
-import { PAINT, HAZE, HAZE_FAR, rim, makeGrass, textureAverage } from './look.js';
+import { PAINT, HAZE, HAZE_FAR, rim, makeGrass, textureAverage, HERO_VIEW } from './look.js';
 
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
@@ -77,6 +78,7 @@ const particles = new Particles(scene, 3500, true);
 const dust = new Particles(scene, 1500, false);
 const sfx = new Sfx();
 const ftext = new FloatText($('hud'), camera);
+let cues = null; // wordless cues (js/cues.js), made once the world is loaded
 
 // ============================================================== loading
 const manager = new THREE.LoadingManager();
@@ -311,6 +313,23 @@ function removeCharacter(c) { scene.remove(c.root); for (const m of c.mats) m.di
 
 // ============================================================== world
 let world, water, grass = null;
+// ---- performance: scenery too small or too far to matter is skipped, checked a few times a second
+const CULL = { small: [], tiles: [], t: 0 };
+function meshRadius(m) { if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); return m.geometry.boundingSphere.radius * m.matrixWorld.getMaxScaleOnAxis(); }
+function setupCulling() {
+	world.root.updateMatrixWorld(true);
+	const roofs = new Set(HOUSES.flatMap(h => h.roof));
+	world.root.traverse(m => {
+		if (m.userData.cardTile) CULL.tiles.push(m);
+		else if (m.isMesh && !m.isInstancedMesh && !roofs.has(m) && m.layers.mask === 1) { const r = meshRadius(m); if (r < 4) CULL.small.push({ m, far: 15 + r * 110 }); }
+	});
+}
+function updateCulling(dt) {
+	if ((CULL.t -= dt) > 0) return; CULL.t = 0.25;
+	const c = camera.position, q = new THREE.Vector3();
+	for (const t of CULL.tiles) { const b = t.boundingSphere; t.visible = Math.hypot(b.center.x - c.x, b.center.z - c.z) - b.radius < 136; }
+	for (const s of CULL.small) { q.copy(s.m.geometry.boundingSphere.center).applyMatrix4(s.m.matrixWorld); s.m.layers.mask = q.distanceTo(c) < s.far ? 1 : 0; }
+}
 
 // ============================================================== game state
 const keys = {};
@@ -1013,7 +1032,7 @@ function updatePlayer(dt) {
 		if (!P.exhausted) {
 			const cl = effectCount('climb');
 			P.climbing = true; speed = 3.6 * (1 + 0.2 * cl); P.stamina -= 13 * dt * (P.buffs.endure > 0 ? 0.5 : 1) * (1 - 0.18 * cl); P.staminaDelay = 0.8;
-			if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; log('😮‍💨 Out of stamina — you lose your grip!', '#ffb27a'); sfx.hurt(); }
+			if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; cues.bubble('😮‍💨', true); sfx.hurt(); }
 			hint('climb', '🧗 Steep slopes are climbable, but climbing drains <b>stamina</b>. Press <span class="kbd">Space</span> to leap upward.');
 		}
 	}
@@ -1034,7 +1053,7 @@ function updatePlayer(dt) {
 				speed *= info.k; UH.push(pr, inp.x, inp.z, speed, dt); P.pushing = pr;
 				if (info.drain) {
 					P.stamina -= info.drain * dt * (P.buffs.endure > 0 ? 0.5 : 1); P.staminaDelay = 0.8;
-					if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; log('😮‍💨 Too tired to keep pushing!', '#ffb27a'); }
+					if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; cues.bubble('😮‍💨', true); }
 				}
 				hint('push', `💪 Walk into a prop to push it. Crates and planks slide easily; a <b>boulder</b> or <b>stone slab</b> is heavy: slow going, and it costs <b>stamina</b>.`);
 			} else if (info.k === 0) hint('pushheavy', '🪨 That is far too heavy to push. Try <b>Ultrahand</b>, or take it apart.');
@@ -1061,7 +1080,7 @@ function updatePlayer(dt) {
 	P.vx += (tvx - P.vx) * k; P.vz += (tvz - P.vz) * k;
 	const kd = Math.exp(-7 * dt); P.kx *= kd; P.kz *= kd;
 	const np = moveWithCollision(p, (P.vx + P.kx) * dt, (P.vz + P.kz) * dt, 0.45, true);
-	if (np.blocked && waterWarnT <= 0) { log('🌊 The water is too deep to cross.'); waterWarnT = 6; }
+	if (np.blocked && waterWarnT <= 0) { cues.bubble('<span class="no">🌊</span>', true); waterWarnT = 6; }
 	p.x = np.x; p.z = np.z;
 
 	P.vy -= 28 * dt;
@@ -1073,7 +1092,7 @@ function updatePlayer(dt) {
 			if (dx * dx + dz * dz < rr * rr && p.y - f.pos.y < 55) { P.vy = Math.min(P.vy + 38 * dt, 11); if (Math.random() < dt * 30) particles.emit({ x: p.x + (Math.random() - 0.5) * 2, y: p.y - 1, z: p.z + (Math.random() - 0.5) * 2 }, { count: 1, color: 0xffd9a0, speed: 0.5, up: 9, life: 0.5, size: 0.25 }); hint('updraft', '🔥 Hot air rises! Glide over fires and lava vents to ride the updraft.'); }
 		}
 		P.stamina -= 4 * dt * (P.buffs.endure > 0 ? 0.5 : 1); P.staminaDelay = 0.8;
-		if (P.stamina <= 0) { P.stamina = 0; closeGlider(); log('😮‍💨 Too tired to hold the glider!', '#ffb27a'); }
+		if (P.stamina <= 0) { P.stamina = 0; closeGlider(); cues.bubble('😮‍💨', true); }
 	}
 	p.y += P.vy * dt;
 	let gh = getHeight(p.x, p.z);
@@ -1143,7 +1162,7 @@ function updatePlayer(dt) {
 
 function onLand(impact = 0) {
 	if (P.gliding) closeGlider();
-	if (impact > 24) { hurtPlayer((impact - 22) * 3.5, P.pos.x, P.pos.z, 0, { pure: true }); log('🦴 Fall damage! Open your paraglider (<span class="kbd">Space</span> in mid-air) to land safely.', '#ffb27a'); }
+	if (impact > 24) { hurtPlayer((impact - 22) * 3.5, P.pos.x, P.pos.z, 0, { pure: true }); cues.bubble(P.hasGlider ? '🪂' : '🦴', true); }
 	dust.emit({ x: P.pos.x, y: P.pos.y + 0.1, z: P.pos.z }, { count: 8, color: 0x9a8a70, speed: 3, life: 0.6, size: 0.7, flat: true, alpha: 0.6 });
 }
 
@@ -1265,7 +1284,7 @@ function punchHit() {
 		if ((q.x - cx) ** 2 + (q.z - cz) ** 2 < (1.9 + reach * 0.6) ** 2 && Math.abs(q.y - (p.y + 1)) < 2) {
 			pr.owner = 'player'; pr.dmg *= 3; pr.vel.multiplyScalar(-1.4); pr.life = 3; pr.color = 0x9fe8ff; pr.deflected = true;
 			if (pr.grav) { pr.grav = 0; pr.vel.y = Math.abs(pr.vel.y) * 0.15; } // a swatted boulder flies straight back
-			ftext.add({ x: q.x, y: q.y + 0.5, z: q.z }, 'DEFLECT!', 'crit'); sfx.crit(); hitStop = 0.08;
+			particles.ring(q, 0.3, { count: 24, color: 0x9fe8ff, size: 0.4, life: 0.4, out: 6 }); sfx.crit(); hitStop = 0.08;
 			hint('deflect', '🛡️ Attack an incoming shot at the right moment to knock it back at the shooter!');
 		}
 	}
@@ -1288,7 +1307,7 @@ function dash() {
 function drinkPotion() {
 	if (invOpen) { /* allowed from the inventory */ }
 	if (P.dead || P.potions <= 0) return;
-	if (P.hp >= P.maxHp) { log('🧪 You are already at full health.'); return; }
+	if (P.hp >= P.maxHp) { cues.bubble('❤️'); return; }
 	P.potions--; const heal = Math.round(P.maxHp * 0.5);
 	P.hp = Math.min(P.maxHp, P.hp + heal);
 	ftext.add({ x: P.pos.x, y: P.pos.y + 2.4, z: P.pos.z }, '+' + heal, 'heal');
@@ -1306,7 +1325,7 @@ function hurtPlayer(dmg, fromX, fromZ, knock = 6, opts = {}) {
 		if ((fx * Math.sin(P.yaw) + fz * Math.cos(P.yaw)) / fl > 0.25) {
 			const at = { x: P.pos.x + Math.sin(P.yaw) * 0.6, y: P.pos.y + 0.9, z: P.pos.z + Math.cos(P.yaw) * 0.6 };
 			if (clock - P.guardT0 < 0.28) {
-				ftext.add({ x: at.x, y: at.y + 1, z: at.z }, 'PERFECT GUARD!', 'crit', 0.8); sfx.crit(); hitStop = 0.1; shake = Math.max(shake, 0.25);
+				particles.ring(at, 0.4, { count: 36, color: 0xfff0b0, size: 0.45, life: 0.45, out: 7 }); sfx.crit(); hitStop = 0.1; shake = Math.max(shake, 0.25);
 				particles.emit(at, { count: 22, color: 0xffe9a0, speed: 6, life: 0.4, size: 0.35 });
 				for (const e of enemies) { if (e.dead || e.T.heavy) continue; const dx = e.root.position.x - P.pos.x, dz = e.root.position.z - P.pos.z, d = Math.hypot(dx, dz); if (d < 4 + e.T.radius) { e.stagger = 1.1; e.action = null; e.kx += dx / (d || 1) * 9; e.kz += dz / (d || 1) * 9; } }
 				P.iframes = 0.3; return;
@@ -1316,7 +1335,7 @@ function hurtPlayer(dmg, fromX, fromZ, knock = 6, opts = {}) {
 			particles.emit(at, { count: 12, color: 0xfff4d0, speed: 4, life: 0.3, size: 0.25 }); sfx.thud(0.8, 0);
 			if (!P.mounted) { P.kx -= fx / fl * knock * 0.35; P.kz -= fz / fl * knock * 0.35; }
 			P.iframes = 0.25; wearGear('shield', Math.max(1, Math.round(pre / 8)));
-			if (dmg < 1) { ftext.add({ x: at.x, y: at.y + 1, z: at.z }, 'BLOCK', 'dmg', 0.5); return; }
+			if (dmg < 1) { particles.ring(at, 0.25, { count: 16, color: 0xcfe0ff, size: 0.25, life: 0.3, out: 3 }); return; }
 			knock = 0;
 		}
 	}
@@ -1331,7 +1350,7 @@ function hurtPlayer(dmg, fromX, fromZ, knock = 6, opts = {}) {
 	ftext.add({ x: P.pos.x, y: P.pos.y + 2.2, z: P.pos.z }, '-' + dmg, 'pdmg');
 	const dx = P.pos.x - fromX, dz = P.pos.z - fromZ, l = Math.hypot(dx, dz) || 1;
 	if (!P.mounted) { P.kx += dx / l * knock; P.kz += dz / l * knock; }
-	vignette(); shake = Math.max(shake, 0.3); sfx.hurt();
+	vignette(); shake = Math.max(shake, 0.3); sfx.hurt(); if (!opts.pure) cues.hurt(fromX, fromZ);
 	particles.emit({ x: P.pos.x, y: P.pos.y + 1.2, z: P.pos.z }, { count: 12, color: 0xff6633, speed: 5, life: 0.4, size: 0.3 });
 	if (P.hp <= 0) playerDie();
 }
@@ -1725,15 +1744,15 @@ function dropCurrentWeapon() {
 }
 function wearWeapon() {
 	const w = curWeapon(); if (!w) return;
-	if (--w.inst.dur > 0) { if (w.inst.dur === 3) log(`⚠️ Your ${w.name} is badly damaged!`, '#ffb27a'); updateWeaponUI(); return; }
+	if (--w.inst.dur > 0) { if (w.inst.dur === 3) cues.bubble(wimg(w.id) + '💥', true); updateWeaponUI(); return; }
 	P.weapons.splice(P.wi, 1);
 	const tip = new THREE.Vector3(); (P.weaponTip || P.root).getWorldPosition(tip);
 	particles.emit(tip, { count: 30, color: 0xdde6f0, speed: 6, life: 0.5, size: 0.3, gravity: 12 });
-	sfx.crit(); log(`💔 Your <b>${w.name}</b> broke!`, '#ff9a7a');
+	sfx.crit(); cues.bubble(wimg(w.id) + '💔', true, 0);
 	equip(P.weapons.length ? Math.min(P.wi, P.weapons.length - 1) : -1);
 }
 function updateWeaponUI() {
-	const w = curWeapon(), el = $('eq-w');
+	const w = curWeapon(), el = $('eq-w'); el.classList.toggle('worn', !!w && w.inst.dur <= 3);
 	if (!w) el.innerHTML = '<span class="none">✊</span>';
 	else { const f = w.inst.dur / w.dur; el.innerHTML = `${wimg(w.id, 'wbig')}<div class="dur"><i style="width:${f * 100}%;background:${durColor(f)}"></i></div>`; }
 	if (invOpen) renderInv();
@@ -1766,7 +1785,7 @@ function wearGear(kind, n = 1) {
 	const list = kind === 'bow' ? P.bows : P.shields, i = list.indexOf(g.inst);
 	list.splice(i, 1); if (kind === 'bow') P.bi = P.bows.length ? 0 : -1; else P.si = P.shields.length ? 0 : -1;
 	particles.emit({ x: P.pos.x, y: P.pos.y + 1, z: P.pos.z }, { count: 24, color: 0xdde6f0, speed: 5, life: 0.5, size: 0.3, gravity: 12 });
-	sfx.crit(); log(`💔 Your <b>${g.name}</b> broke!`, '#ff9a7a');
+	sfx.crit(); cues.bubble(wimg(g.id) + '💔', true, 0);
 	refreshGearModels(); updateGearUI();
 }
 function updateGearUI() {
@@ -1835,7 +1854,7 @@ function updateGear(dt) {
 function bowDown() {
 	if (P.dead || P.mounted || P.gliding || dialogOpen || invOpen || UHS.aiming || (UH && UH.held)) return;
 	if (!curBow()) { if (P.bows.length) log('🏹 Equip a bow from the inventory (<span class="kbd">Tab</span>).'); return; }
-	if (P.arrows <= 0) { log('🏹 You have no arrows! Buy them from a merchant, take them from archers, or pick up arrows stuck in the ground.', '#ffcf9a'); return; }
+	if (P.arrows <= 0) { cues.bubble('<span class="no">🏹</span>', true); return; }
 	P.aim = { t: 0 }; P.attack.active = false; P.charge = null; P.emote = null; sfx.uhTurn();
 }
 function bowUp() {
@@ -2106,7 +2125,7 @@ function toggleLock() {
 	}
 	P.lock = best;
 	if (best) { sfx.whoosh(); hint('lock', '🎯 Locked on! You strafe around the target and every attack aims at it. Press <span class="kbd">T</span> or middle-click to release.'); }
-	else log('🎯 No enemy in range to lock on to.');
+	else cues.bubble('<span class="no">🎯</span>');
 }
 function updateLock(dt) {
 	const el = $('lockon');
@@ -2122,7 +2141,7 @@ function updateLock(dt) {
 function triggerFlurry() {
 	if (P.flurryT > 0 || P.dead) return;
 	P.flurryT = 2.6; P.perfectT = 0; P.iframes = Math.max(P.iframes, 0.5);
-	ftext.add({ x: P.pos.x, y: P.pos.y + 2.4, z: P.pos.z }, 'PERFECT DODGE!', 'crit', 1.2);
+	particles.ring({ x: P.pos.x, y: P.pos.y + 0.8, z: P.pos.z }, 0.6, { count: 48, color: 0x8fd8ff, size: 0.5, life: 0.7, out: 9 });
 	$('flurry').classList.add('on'); sfx.dash(); sfx.crit();
 	hint('flurry', '⚡ Perfect dodge! Time slows — <b>attack now</b> for a Flurry Rush.');
 }
@@ -2157,7 +2176,7 @@ function applyElement(e, el) {
 	if (e.dead) return;
 	if (el === 'fire') { if (!(e.burnT > 0)) ftext.add({ x: e.root.position.x, y: e.y + e.T.height + 0.6, z: e.root.position.z }, '🔥', 'dmg'); e.burnT = 3.5; }
 	else if (el === 'ice' && e.type !== 'boss' && !e.T.boss) {
-		if (!(e.frozenT > 0)) ftext.add({ x: e.root.position.x, y: e.y + e.T.height + 0.6, z: e.root.position.z }, '❄️ FROZEN', 'dmg');
+		if (!(e.frozenT > 0)) ftext.add({ x: e.root.position.x, y: e.y + e.T.height + 0.6, z: e.root.position.z }, '❄️', 'dmg');
 		e.frozenT = 2.2; e.action = null;
 	}
 }
@@ -2270,8 +2289,8 @@ function updateTemperature(dt) {
 	}
 	if (st !== tempState) {
 		tempState = st;
-		if (st === 'cold' && !prot) { log('🥶 It\'s freezing here! You\'ll take damage unless you eat something <b style="color:#ff7a3a">Spicy</b>, wear warm armour or stay near a fire.', '#9fd8ff'); }
-		if (st === 'hot' && !prot) log('🥵 The heat is scorching! Eat something <b style="color:#6fd0ff">Chilly</b> or wear heat-proof armour, or you\'ll take damage.', '#ffb27a');
+		if (st === 'cold' && !prot) cues.bubble('🥶', true);
+		if (st === 'hot' && !prot) cues.bubble('🥵', true);
 	}
 	const el = $('temp');
 	el.className = st === 'ok' ? '' : st + (prot ? ' prot' : '');
@@ -3146,7 +3165,7 @@ function tickAnim(c, dt, d) {
 	if (!c.root.visible) { c.animAcc = Math.min(c.animAcc + dt, 1); return; }
 	if (d < 55) { c.anim.update(dt + c.animAcc); c.animAcc = 0; }
 	else { c.animAcc += dt; if (c.animAcc > (d < 120 ? 0.1 : 0.25)) { c.anim.update(c.animAcc); c.animAcc = 0; } }
-	setShadow(c, d < 50);
+	setShadow(c, d < 32);
 }
 
 // ============================================================== enemies
@@ -3308,7 +3327,7 @@ function damageEnemy(e, dmg, dx, dz, knock, up = 0) {
 	if (e.dead) return;
 	if (e.hidden) return;
 	if (e.T.armor !== undefined) {
-		if (e.weak) { dmg *= e.T.weakMul; ftext.add({ x: e.root.position.x, y: e.y + e.T.height * 0.8, z: e.root.position.z }, 'WEAK POINT!', 'crit', 0.6); }
+		if (e.weak) { dmg *= e.T.weakMul; particles.emit({ x: e.root.position.x, y: e.y + e.T.height * 0.8, z: e.root.position.z }, { count: 26, color: 0xffd050, speed: 8, life: 0.5, size: 0.6 }); }
 		else {
 			dmg *= e.T.armor;
 			if (e.T.proc === 'warden') hint('warden-armor', '🪨 This giant\'s stone hide turns your blows. Bait a <b>slam</b>: while its fists are stuck in the ground its heart-stone blazes — strike then!');
@@ -3376,7 +3395,7 @@ function updateEnemy(e, dt) {
 		if (e.deathT > 4) { removeCharacter(e); e.removed = true; }
 		return;
 	}
-	e.root.visible = dist < 170;
+	e.root.visible = dist < (e.T.proc === 'warden' ? 170 : 110);
 	e.cd -= dt; e.stagger -= dt; e.flash -= dt;
 	updateElements(e, dt); if (e.dead) return;
 	flashMats(e.mats, e.flash > 0 ? 0xffffff : e.frozenT > 0 ? 0x55bbff : e.action === 'windup' && !e.held ? 0xff2200 : null); // armed Rotlings warn with a glint instead
@@ -3546,7 +3565,7 @@ function explode(pr) {
 		damageEnemy(e, pr.dmg, dx / d, dz / d, 8, 2);
 		if (pr.deflected && !e.dead && (e.type === 'octo' || e.T.proc === 'warden') && e.action !== 'stuck') {
 			e.action = e.type === 'octo' ? 'stunned' : 'stuck'; e.t = e.type === 'octo' ? 3.2 : 2.6; e.weak = true;
-			ftext.add({ x: e.root.position.x, y: e.y + e.T.height, z: e.root.position.z }, 'STUNNED!', 'crit', 1.2);
+			ftext.add({ x: e.root.position.x, y: e.y + e.T.height, z: e.root.position.z }, '💫', 'crit', 1.2);
 		}
 	}
 	if (pr.owner === 'enemy' && pr.splash) {
@@ -3955,7 +3974,7 @@ function updateTutorial(dt) {
 		const dx = P.pos.x - PLATEAU.x, dz = P.pos.z - PLATEAU.z, d = Math.hypot(dx, dz), lim = PLATEAU.r - 8;
 		if (d > lim) {
 			P.pos.x = PLATEAU.x + dx / d * lim; P.pos.z = PLATEAU.z + dz / d * lim; P.vx *= -0.3; P.vz *= -0.3;
-			if (clock - TUT.pushT > 4) { TUT.pushT = clock; log('🌬️ A fierce updraft pushes you back from the edge. You will need a glider to leave the plateau.', '#bfe8ff'); }
+			if (clock - TUT.pushT > 4) { TUT.pushT = clock; cues.bubble('<span class="no">🪂</span>', true); }
 		}
 	}
 	if (cur.done()) {
@@ -3966,6 +3985,12 @@ function updateTutorial(dt) {
 		log(`<b>Trial ${TUT.i + 1}/${TSTEPS.length}: ${nx.title}.</b> ${nx.hint}`, '#bfe8ff');
 		saveGame(true);
 	}
+}
+// where the goal marker and the wisps of light lead
+function currentGoal() {
+	let o = null;
+	if (TUT.on) { const t = TSTEPS[TUT.i]; o = t && t.spot && SPOT[t.spot]; } else o = nextObjective();
+	return o ? { x: o.x, y: getHeight(o.x, o.z), z: o.z } : null;
 }
 function tutQuestUI() {
 	const q = [`<h4>${PLATEAU.name}</h4>`];
@@ -4585,7 +4610,7 @@ function updateUltrahand(dt) {
 	else UH.target = null;
 	if (UH.held) {
 		const b = UH.held.body.position;
-		if (Math.hypot(b.x - P.pos.x, b.y - P.pos.y, b.z - P.pos.z) > 24) { uhDrop(); log('✋ Out of reach — it slipped from your grip.'); }
+		if (Math.hypot(b.x - P.pos.x, b.y - P.pos.y, b.z - P.pos.z) > 24) { uhDrop(); cues.bubble('<span class="no">✋</span>'); }
 		else UH.setHoldPoint(camera, P.pos);
 	}
 	const hadGlue = !!UH.glueTarget;
@@ -4943,9 +4968,11 @@ async function init() {
 	buildArmorIcons();
 	water = new Water(new THREE.PlaneGeometry(6000, 6000), {
 		textureWidth: 512, textureHeight: 512, waterNormals, sunDirection: new THREE.Vector3(0.7, 0.7, 0), sunColor: 0xffffff,
-		waterColor: 0x0d4a5c, distortionScale: 2.5, fog: true, alpha: 0.96, reflectLayer: REFLECT_LAYER, reflectEvery: 2,
+		waterColor: 0x0d4a5c, distortionScale: 2.5, fog: true, alpha: 0.96, reflectLayer: REFLECT_LAYER, reflectEvery: 3,
 	});
-	for (const o of [world.terrain, world.root, sky, stars]) o.traverse(x => x.layers.enable(REFLECT_LAYER));
+	setupCulling();
+	for (const o of [world.terrain, sky, stars]) o.traverse(x => x.layers.enable(REFLECT_LAYER));
+	world.root.traverse(x => { if (!x.isMesh || (!x.userData.cardTile && (x.isInstancedMesh || meshRadius(x) > 4))) x.layers.enable(REFLECT_LAYER); }); // only big things show in the water
 	water.rotation.x = -Math.PI / 2; water.position.y = 0;
 	scene.add(water);
 	// villagers, elders & merchants
@@ -4963,6 +4990,7 @@ async function init() {
 			}
 		}
 	}
+	cues = new Cues({ scene, camera, particles, getHeight, hud: $('hud'), strike: STRIKE });
 	spawnKeeper();
 	spawnBirds();
 	updateDay(0);
@@ -5033,10 +5061,18 @@ function frame(now) {
 	stars.position.copy(camera.position);
 	water.material.uniforms.time.value += dt * 0.6;
 	updateCamera(dt);
+	if (running) { camera.updateMatrixWorld(); HERO_VIEW.value.set(P.pos.x, P.pos.y + 0.8, P.pos.z).applyMatrix4(camera.matrixWorldInverse); }
+	if (active) cues.update(dt, clock, P, enemies, currentGoal()); else if (cues && !paused) cues.hide();
+	updateCulling(dt);
 	scene.updateMatrixWorld();
+	renderer.shadowMap.needsUpdate = (shadowTick++ & 1) === 0;
 	renderer.render(scene, camera);
 	adaptResolution(now);
 }
+// hidden top-level objects (far creatures, people, plants) skip their matrix update; they catch up when shown again
+scene.updateMatrixWorld = function () { for (const o of this.children) if (o.visible) o.updateMatrixWorld(false); };
+// shadows refresh every second frame
+renderer.shadowMap.autoUpdate = false; let shadowTick = 0;
 scene.matrixWorldAutoUpdate = false; // frame() updates it once; the water's reflection render reuses it
 
 // ---- adaptive resolution: when frames run slow for a while, draw fewer pixels; when there is headroom, draw more.
@@ -5052,7 +5088,7 @@ function adaptResolution(now) {
 	let s = RES.scale;
 	if (RES.avg > 21) s = Math.max(0.55, s - 0.1); // under ~48 fps
 	else if (RES.avg < 15.5) s = Math.min(1, s + 0.05); // comfortably at 60+
-	if (s !== RES.scale) { RES.scale = s; RES.t = now; renderer.setPixelRatio(RES.base * s); }
+	if (s !== RES.scale) { RES.scale = s; RES.t = now; renderer.setPixelRatio(RES.base * s); if (grass) grass.density(Math.min(1, 0.35 + (s - 0.55) * 1.6)); }
 }
 
 // Systems reference P.pos before a game starts (title-screen backdrop): give it a stand-in.
@@ -5062,4 +5098,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, addGear, bowDown, bowUp, curBow, curShield, hurtPlayer, cam: cam, openInvTab: (t) => openInv(t), pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { get cues() { return cues; }, THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, addGear, bowDown, bowUp, curBow, curShield, hurtPlayer, cam: cam, openInvTab: (t) => openInv(t), pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };

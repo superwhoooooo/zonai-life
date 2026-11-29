@@ -144,7 +144,7 @@ export class Ultrahand {
 		const body = new CANNON.Body({
 			mass: K.mass, shape, material: K.float < 1 ? this.pm.wood : this.pm.stone,
 			collisionFilterGroup: G_PROP, collisionFilterMask: G_TERRAIN | G_PROP | G_PLAYER,
-			linearDamping: 0.05, angularDamping: kind === 'boulder' ? 0.25 : 0.1, sleepSpeedLimit: 0.25, sleepTimeLimit: 0.6,
+			linearDamping: 0.05, angularDamping: kind === 'boulder' ? 0.25 : 0.1, sleepSpeedLimit: 0.45, sleepTimeLimit: 0.4,
 		});
 		const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(kind === 'log' ? Math.PI / 2 : tip, yaw, 0, 'YXZ'));
 		body.quaternion.set(q.x, q.y, q.z, q.w);
@@ -212,7 +212,7 @@ export class Ultrahand {
 		c.scale(1 / M, c);
 		const q = poses[0].q, qi = q.conjugate();
 		const body = new CANNON.Body({ mass: M, material: parts.some(x => x.K.float < 1) ? this.pm.wood : this.pm.stone,
-			collisionFilterGroup: G_PROP, collisionFilterMask: G_TERRAIN | G_PROP | G_PLAYER, linearDamping: 0.05, angularDamping: 0.15, sleepSpeedLimit: 0.25, sleepTimeLimit: 0.6 });
+			collisionFilterGroup: G_PROP, collisionFilterMask: G_TERRAIN | G_PROP | G_PLAYER, linearDamping: 0.05, angularDamping: 0.15, sleepSpeedLimit: 0.45, sleepTimeLimit: 0.4 });
 		let R = 0, dmg = 0, vol = 0, fl = 0;
 		parts.forEach((part, i) => {
 			const rel = poses[i].pos.vsub(c); part.off = qi.vmult(rel); part.q = qi.mult(poses[i].q); part.q.normalize();
@@ -254,7 +254,7 @@ export class Ultrahand {
 			const np = { kind: part.kind, K: part.K, mesh: part.mesh, parts: [], inWorld: false, hitCd: 0.3, home: p.home };
 			part.off = new CANNON.Vec3(); part.q = new CANNON.Quaternion();
 			const body = new CANNON.Body({ mass: part.K.mass, shape: part.shape, material: part.K.float < 1 ? this.pm.wood : this.pm.stone,
-				collisionFilterGroup: G_PROP, collisionFilterMask: G_TERRAIN | G_PROP | G_PLAYER, linearDamping: 0.05, angularDamping: part.kind === 'boulder' ? 0.25 : 0.1, sleepSpeedLimit: 0.25, sleepTimeLimit: 0.6 });
+				collisionFilterGroup: G_PROP, collisionFilterMask: G_TERRAIN | G_PROP | G_PLAYER, linearDamping: 0.05, angularDamping: part.kind === 'boulder' ? 0.25 : 0.1, sleepSpeedLimit: 0.45, sleepTimeLimit: 0.4 });
 			body.position.copy(poses[i].pos); body.quaternion.copy(poses[i].q);
 			const away = poses[i].pos.vsub(p.body.position); away.normalize();
 			body.velocity.set(v.x + away.x * 2, v.y + 2 + away.y, v.z + away.z * 2);
@@ -510,7 +510,7 @@ export class Ultrahand {
 			}
 			p.hitCd -= dt;
 		}
-		this.world.step(1 / 60, dt, 4);
+		this.world.step(1 / 60, dt, 2); // at most two steps a frame, so a slow frame can't make the next one slower
 		for (const p of this.props) {
 			if (!p.inWorld) continue;
 			const b = p.body;

@@ -1,7 +1,7 @@
 // World generation: terrain (ImprovedNoise, as in threejs.org webgl_geometry_terrain),
 // villages, bandit camps, the Iron Fortress, shrines, chests, forests and collisions.
 import * as THREE from 'three';
-import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook, leafCards, leafCardMaterial, surfaceLook, leafCore, CARDS } from './look.js';
+import { SOFT_TREES as PAINT, puff, foliageLook, rockLook, terrainLook, leafCards, leafCardMaterial, seeThrough, surfaceLook, leafCore, CARDS } from './look.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -860,6 +860,7 @@ function buildVegetation(root) {
 		const cards = soft ? leafCards(s.geo, isPine ? { n: 150, size: 1.3, kind: 'needle', seed: 3, depth: 0.6 } : isBush ? { n: 46, size: 0.85, seed: 5, depth: 0.55 } : s.geo === willow ? { n: 180, size: 1.5, seed: 9, depth: 0.9 } : { n: 260, size: 1.5, seed: 7, depth: 1.0 }) : null;
 		if (cards) { const inset = isPine ? 0.6 : isBush ? 0.42 : 1.1; leafCore(s.geo, inset, 0.45); /* the solid crown sinks deep and dark; the leaves make the shape */ mat.defines.LEAF_CORE = 1; mat.defines.CORE_INSET = inset.toFixed(2); }
 		if (soft && !s.geo.index) s.geo = mergeVertices(s.geo, 1e-3); // smooth crowns share their vertices: index them (far fewer vertices to shade)
+		seeThrough(mat);
 		const im = new THREE.InstancedMesh(s.geo, mat, s.n);
 		let count = 0, tries = 0;
 		while (count < s.n && tries < s.n * 14) {
@@ -890,7 +891,7 @@ function buildVegetation(root) {
 			const cm = new THREE.InstancedMesh(cards, leafCardMaterial(cards.userData.cardKind, swayMaterial), count);
 			for (let i = 0; i < count; i++) { im.getMatrixAt(i, m4); cm.setMatrixAt(i, m4); im.getColorAt(i, col); cm.setColorAt(i, col); }
 			cm.receiveShadow = true; cm.castShadow = false;
-			for (const t of splitByTile(cm, 350)) root.add(t);
+			for (const t of splitByTile(cm, 80)) { t.userData.cardTile = true; root.add(t); } // small tiles: cards fold away by 135 m, so far tiles are skipped whole
 		}
 		for (const t of splitByTile(im, 350)) root.add(t);
 	}

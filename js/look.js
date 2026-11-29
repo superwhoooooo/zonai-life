@@ -193,6 +193,7 @@ float hAt( vec2 p ) {
 	scene.add(mesh);
 	return {
 		mesh,
+		density(k) { geo.instanceCount = Math.round(N * k); }, // fewer blades when frames run slow
 		update(t, cx, cz, player) { U.uTime.value = t; U.uCenter.value.set(cx, cz); U.uPlayer.value.copy(player); },
 	};
 }
@@ -260,6 +261,20 @@ const addWPos = (sh) => {
 
 // ---- leafy crowns: the crown breaks into clumps of leaves (3D cells ~0.5 m), each bulging toward the light on its
 // own, with shaded gaps between clumps; trunks (dark brown vertex colours) get vertical bark streaks instead.
+// anything between the camera and the hero dissolves into a fine dither, so a tree never hides the action
+export const HERO_VIEW = { value: new THREE.Vector3(0, 0, -1e-3) }; // the hero in view space, set every frame
+export function seeThrough(mat) {
+	return chain(mat, 'see', (sh) => {
+		sh.uniforms.uHeroView = HERO_VIEW;
+		sh.fragmentShader = sh.fragmentShader.replace('void main() {', `uniform vec3 uHeroView;
+void main() {
+	{
+		vec3 sp = - vViewPosition; float st = dot( sp, uHeroView ) / max( 1e-6, dot( uHeroView, uHeroView ) );
+		float hide = ( 1.0 - smoothstep( 0.9, 1.9, length( sp - uHeroView * clamp( st, 0.0, 1.0 ) ) ) ) * ( 1.0 - smoothstep( 0.8, 0.95, st ) );
+		if ( hide * 0.96 > fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) ) discard;
+	}`);
+	});
+}
 export function foliageLook(mat, scale = 0.95) {
 	if (!SURF) return mat;
 	return chain(mat, 'leafy' + scale, (sh) => {
@@ -447,6 +462,7 @@ export function leafCardMaterial(kind, wrap = (m) => m) {
 #endif
 #include <project_vertex>`);
 		sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')); });
+	seeThrough(m);
 	return (cardMats[kind] = m);
 }
 
