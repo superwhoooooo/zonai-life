@@ -49,6 +49,13 @@
 	#eq-w .none { font-size: 22px; opacity: .55; }
 	#eq-w .dur { position: absolute; left: 10px; right: 10px; bottom: 5px; height: 4px; border-radius: 2px; background: #0009; }
 	#eq-w .dur i { display: block; height: 100%; border-radius: 2px; }
+	#eq-b, #eq-s { width: 50px !important; height: 50px !important; }
+	#eq-b .wbig, #eq-s .wbig { width: 40px; height: 40px; }
+	#eq-b .none, #eq-s .none { font-size: 18px; opacity: .55; }
+	#eq-b em { position: absolute; right: -4px; top: -4px; min-width: 18px; padding: 0 4px; border-radius: 9px; background: #d9c08a; color: #1a1408; font: 700 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; }
+	#eq-b .dur, #eq-s .dur { position: absolute; left: 9px; right: 9px; bottom: 4px; height: 3px; border-radius: 2px; background: #0009; }
+	#eq-b .dur i, #eq-s .dur i { display: block; height: 100%; border-radius: 2px; }
+	#crosshair.bow { width: 18px; height: 18px; margin: -9px; background: transparent; border: 2px solid #ffffffcc; box-shadow: 0 0 4px #000, inset 0 0 3px #0008; }
 	/* quick-select strip (hold C / Z) */
 	#quick { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; }
 	#quick .qtitle { font: 700 12px sans-serif; letter-spacing: 3px; text-transform: uppercase; color: #d9c08a; margin-bottom: 6px; text-shadow: 0 1px 3px #000; }
@@ -267,7 +274,7 @@
 	<div id="quest"></div>
 	<div id="lockon"></div>
 	<div id="flurry"></div>
-	<div id="equip"><div id="eq-uh" title="Ultrahand (F)">✋</div><div id="eq-w"></div></div>
+	<div id="equip"><div id="eq-uh" title="Ultrahand (F)">✋</div><div id="eq-s" class="hidden" title="Shield (hold G)"></div><div id="eq-b" class="hidden" title="Bow (hold right mouse)"></div><div id="eq-w"></div></div>
 	<div id="stwheel"><svg viewBox="0 0 44 44"><circle class="bg" cx="22" cy="22" r="17"/><circle class="fg" cx="22" cy="22" r="17"/></svg></div>
 	<div id="quick" class="hidden"><div class="qtitle"></div><div class="qrow"></div><div class="qname"></div><div class="qhelp"></div></div>
 	<div id="crosshair"></div>
@@ -298,7 +305,7 @@
 			<div><span>Space</span><span>Jump · climb-leap · glide (mid-air)</span></div><div><span>Shift</span><span>Sprint</span></div>
 			<div><span>E</span><span>Talk · loot · ride horse</span></div><div><span>R</span><span>Drink potion</span></div>
 			<div><span>Hold C</span><span>Quick-select weapon (tap: next)</span></div><div><span>Hold Z</span><span>Quick-select food</span></div><div><span>Tab / B / I</span><span>Inventory · armor · food</span></div><div><span>X</span><span>Drop weapon</span></div><div><span>T / MMB</span><span>Lock on</span></div>
-			<div><span>F</span><span>Ultrahand · lift, turn, glue (E) &amp; throw</span></div><div><span>Hold LMB</span><span>Charge a spin attack</span></div><div><span>Space + lock-on</span><span>Side hop / backflip</span></div><div><span>M</span><span>World map</span></div><div><span>G</span><span>Dance!</span></div>
+			<div><span>F</span><span>Ultrahand · lift, turn, glue (E) &amp; throw</span></div><div><span>Hold LMB</span><span>Charge a spin attack</span></div><div><span>Space + lock-on</span><span>Side hop / backflip</span></div><div><span>M</span><span>World map</span></div><div><span>Hold RMB</span><span>Draw bow · let go to shoot</span></div><div><span>Hold G</span><span>Raise shield</span></div><div><span>H</span><span>Dance!</span></div>
 		</div>
 		<div class="touch-help">Left thumb: drag to move · Right side: drag to look<br>⚔️ attack (hold to charge) · ⤒ jump / glide · 💨 dash · ✋ talk, loot, glue · 🏃 sprint<br>🟩 Ultrahand · 🗡️ 🍎 hold &amp; slide to quick-select · 🎒 inventory · 🗺️ map</div>
 		<div id="loadbar"><i></i></div><div id="loadtxt">Loading models from the three.js examples…</div>

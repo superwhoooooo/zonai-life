@@ -328,7 +328,7 @@ const P = {
 	attack: { active: false, t: 0, dur: 0.42, hitDone: false, combo: 0, queued: false, lastEnd: -9, target: null, dir: 0 },
 	dashT: 0, hurtT: 0, dashCd: 0, dashDir: { x: 0, z: 1 }, iframes: 0,
 	towers: new Set(), caves: new Set(), colossi: new Set(), maxHpBonus: 0, cave: null,
-	weapons: [], wi: -1, items: {}, meals: [], buffs: { warm: 0, cool: 0, endure: 0, mighty: 0 }, lock: null, perfectT: 0, flurryT: 0, rush: null,
+	weapons: [], wi: -1, bows: [], bi: -1, shields: [], si: -1, arrows: 0, aim: null, guard: false, guardK: 0, items: {}, meals: [], buffs: { warm: 0, cool: 0, endure: 0, mighty: 0 }, lock: null, perfectT: 0, flurryT: 0, rush: null,
 	gear: { owned: { wayfarer_head: 0, wayfarer_body: 0, wayfarer_legs: 0 }, eq: { head: 'wayfarer_head', body: 'wayfarer_body', legs: 'wayfarer_legs' } },
 	hasGlider: true, tutCooked: false,
 	lmbDown: false, lmbT: 0, charge: null, spin: null, hop: null,
@@ -345,7 +345,7 @@ function saveGame(quiet) {
 	const data = {
 		lvl: P.lvl, xp: P.xp, gold: P.gold, potions: P.potions, fist: P.fist, armor: P.armor,
 		shrines: [...P.shrines], rewarded: [...P.rewarded], chests: [...P.chests], respawn: P.respawn,
-		camps: CAMPS.filter(c => c.cleared).map(c => c.id), boss: bossDefeated, dayTime, dayCount, kills: P.kills, weapons: P.weapons, wi: P.wi, items: P.items, meals: P.meals, buffs: P.buffs, towers: [...P.towers], caves: [...P.caves], colossi: [...P.colossi], maxHpBonus: P.maxHpBonus, fog: fogToString(), gear: P.gear,
+		camps: CAMPS.filter(c => c.cleared).map(c => c.id), boss: bossDefeated, dayTime, dayCount, kills: P.kills, weapons: P.weapons, wi: P.wi, bows: P.bows, bi: P.bi, shields: P.shields, si: P.si, arrows: P.arrows, gotBow: P.gotBow, items: P.items, meals: P.meals, buffs: P.buffs, towers: [...P.towers], caves: [...P.caves], colossi: [...P.colossi], maxHpBonus: P.maxHpBonus, fog: fogToString(), gear: P.gear,
 		tut: TUT.on ? TUT.i : 'done', hasGlider: P.hasGlider, tutCooked: P.tutCooked, warden: !!P.warden,
 	};
 	localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -400,6 +400,7 @@ function createPlayer() {
 	makeGlider(c);
 	makeWeaponMount(c);
 	makeAutomaton(c);
+	makeGearMounts(c);
 	refreshArmorLook();
 }
 
@@ -1039,6 +1040,13 @@ function updatePlayer(dt) {
 	}
 	P.pushProp = null; // set again by moveWithCollision when you bump into a prop
 	if (A.active) speed *= 0.22;
+	// bow and shield: drawing a bow or holding up a shield slows you to a careful walk
+	if (P.aim && (!curBow() || P.mounted || P.gliding || P.climbing || UHS.aiming || (UH && UH.held) || dialogOpen)) P.aim = null;
+	if (P.aim) { P.aim.t += dt; speed *= 0.42; const d = P.aim.t / (curBow().draw || 0.65); if (d >= 1 && !P.aim.full) { P.aim.full = true; sfx.tone(660, 0.08, 'triangle', 0.08); } }
+	const wasGuard = P.guard;
+	P.guard = !!(keys.KeyG && curShield() && P.onGround && !A.active && !P.aim && !(P.dashT > 0) && !P.gliding && !P.climbing && !P.spin && !P.charge && !P.exhausted);
+	if (P.guard && !wasGuard) P.guardT0 = clock;
+	if (P.guard) speed *= 0.5;
 	let tvx = inp.x * speed, tvz = inp.z * speed;
 	if (P.gliding && !inp.moving) { tvx = Math.sin(P.yaw) * 4; tvz = Math.cos(P.yaw) * 4; }
 	if (P.sliding) { const g = Math.hypot(gx, gz); tvx = -gx / g * 7 + inp.x * 1.5; tvz = -gz / g * 7 + inp.z * 1.5; if (Math.random() < dt * 20) dust.emit({ x: p.x, y: p.y + 0.2, z: p.z }, { count: 1, color: 0x9a8a70, speed: 1.5, life: 0.5, size: 0.6, alpha: 0.5 }); }
@@ -1078,7 +1086,10 @@ function updatePlayer(dt) {
 
 	// facing
 	let face = null;
-	if (A.active) face = (A.target && !A.target.dead) ? Math.atan2(A.target.root.position.x - p.x, A.target.root.position.z - p.z) : A.dir;
+	const camFace = Math.atan2(-Math.sin(cam.yaw), -Math.cos(cam.yaw));
+	if (P.aim) face = camFace;
+	else if (P.guard) face = P.lock && !P.lock.dead ? Math.atan2(P.lock.root.position.x - p.x, P.lock.root.position.z - p.z) : camFace;
+	else if (A.active) face = (A.target && !A.target.dead) ? Math.atan2(A.target.root.position.x - p.x, A.target.root.position.z - p.z) : A.dir;
 	else if (P.dashT > 0) face = Math.atan2(P.dashDir.x, P.dashDir.z);
 	else if (P.hop && P.lock) face = Math.atan2(P.lock.root.position.x - p.x, P.lock.root.position.z - p.z);
 	else if (P.charge && !P.lock) face = Math.atan2(-Math.sin(cam.yaw), -Math.cos(cam.yaw));
@@ -1103,6 +1114,7 @@ function updatePlayer(dt) {
 	if (A.active || P.spin) { /* swing already playing */ }
 	else if (P.hop) { /* hop already playing */ }
 	else if (P.charge) P.anim.play('idle', { fade: 0.1 });
+	else if (P.aim || P.guard) P.anim.play('idle_gun_pointing', { fade: 0.12 });
 	else if (P.gliding) P.anim.play('glide', { once: true, fade: 0.15 });
 	else if (P.climbing) P.anim.play(P.anim.get('climb') ? 'climb' : 'walking', { ts: 1.4 * (1 + 0.2 * effectCount('climb')), fade: 0.15 });
 	else if (P.sliding) P.anim.play('idle', { fade: 0.2 });
@@ -1195,7 +1207,7 @@ function startAttack() {
 }
 function attackPressed() {
 	if (P.dead || dialogOpen) return;
-	if (P.rush || P.spin || P.charge) return;
+	if (P.rush || P.spin || P.charge || P.aim) return;
 	if (!curWeapon()) {
 		if (clock - (P.noWeaponMsg || -9) > 4) { P.noWeaponMsg = clock; log('✋ You have no weapon! Pick one up (<span class="kbd">E</span>) — try the tree branch just outside Oakvale.', '#ffcf9a'); }
 		return;
@@ -1285,6 +1297,27 @@ function drinkPotion() {
 function hurtPlayer(dmg, fromX, fromZ, knock = 6, opts = {}) {
 	if (P.dead) return;
 	if (P.iframes > 0) { if (P.perfectT > 0 && knock > 0) triggerFlurry(); return; }
+	// a raised shield stops blows from the front; raised just in time it's a perfect guard that staggers the attacker
+	const sh = curShield();
+	if (P.guard && sh && !opts.pure) {
+		const fx = fromX - P.pos.x, fz = fromZ - P.pos.z, fl = Math.hypot(fx, fz) || 1;
+		if ((fx * Math.sin(P.yaw) + fz * Math.cos(P.yaw)) / fl > 0.25) {
+			const at = { x: P.pos.x + Math.sin(P.yaw) * 0.6, y: P.pos.y + 0.9, z: P.pos.z + Math.cos(P.yaw) * 0.6 };
+			if (clock - P.guardT0 < 0.28) {
+				ftext.add({ x: at.x, y: at.y + 1, z: at.z }, 'PERFECT GUARD!', 'crit', 0.8); sfx.crit(); hitStop = 0.1; shake = Math.max(shake, 0.25);
+				particles.emit(at, { count: 22, color: 0xffe9a0, speed: 6, life: 0.4, size: 0.35 });
+				for (const e of enemies) { if (e.dead || e.T.heavy) continue; const dx = e.root.position.x - P.pos.x, dz = e.root.position.z - P.pos.z, d = Math.hypot(dx, dz); if (d < 4 + e.T.radius) { e.stagger = 1.1; e.action = null; e.kx += dx / (d || 1) * 9; e.kz += dz / (d || 1) * 9; } }
+				P.iframes = 0.3; return;
+			}
+			const pre = Math.round(dmg);
+			dmg = Math.max(0, dmg - sh.guard) * 0.25; // the shield takes the blow; only a little gets through if it's too weak
+			particles.emit(at, { count: 12, color: 0xfff4d0, speed: 4, life: 0.3, size: 0.25 }); sfx.thud(0.8, 0);
+			if (!P.mounted) { P.kx -= fx / fl * knock * 0.35; P.kz -= fz / fl * knock * 0.35; }
+			P.iframes = 0.25; wearGear('shield', Math.max(1, Math.round(pre / 8)));
+			if (dmg < 1) { ftext.add({ x: at.x, y: at.y + 1, z: at.z }, 'BLOCK', 'dmg', 0.5); return; }
+			knock = 0;
+		}
+	}
 	if (!opts.pure) { // armour: each point of defence soaks a little more
 		dmg *= 100 / (100 + totalDefense() * 5);
 		if (opts.fire && setBonus() === 'ember') dmg *= 0.5;
@@ -1579,8 +1612,16 @@ const WEAPONS = {
 	mossmaul: { name: 'Mossheart Maul', kind: 'club', mult: 3.3, reach: 1.1, speed: 0.75, dur: 80, tier: 3, wide: true },
 	// the Rotlings' own weapons, dropped when they fall (you can't shoot the bow, but it makes a light club)
 	spikedclub: { name: 'Spiked Rotling Club', kind: 'club', mult: 2.3, reach: 1.0, speed: 0.75, dur: 24, tier: 1, wide: true, goblin: true },
-	rotbow: { name: 'Rotling Bow', kind: 'club', mult: 0.9, reach: 0.5, speed: 1.1, dur: 8, tier: 0, goblin: true },
+	// bows (hold right mouse to draw and aim, let go to shoot; mult is the arrow's damage) and shields (hold G to guard)
+	rotbow: { name: 'Rotling Bow', kind: 'bow', mult: 1.0, dur: 16, tier: 0, draw: 0.7, goblin: true },
+	travbow: { name: "Traveler's Bow", kind: 'bow', mult: 1.3, dur: 22, tier: 0, draw: 0.65 },
+	soldbow: { name: "Soldier's Bow", kind: 'bow', mult: 1.9, dur: 32, tier: 1, draw: 0.6 },
+	potlid: { name: 'Pot Lid', kind: 'shield', guard: 4, dur: 10, tier: 0 },
+	woodshield: { name: 'Wooden Shield', kind: 'shield', guard: 10, dur: 20, tier: 0 },
+	soldshield: { name: "Soldier's Shield", kind: 'shield', guard: 20, dur: 34, tier: 1 },
 };
+const MAX_BOWS = 3, MAX_SHIELDS = 3;
+const isGear = (id) => WEAPONS[id].kind === 'bow' || WEAPONS[id].kind === 'shield';
 const MAX_WEAPONS = 5;
 // little pictures of each weapon, rendered once from its 3D model
 const WICON = {};
@@ -1644,7 +1685,40 @@ function weaponMesh(id) {
 		const bl = add(bladeGeo(len + wid * 1.2, wid, 0.026), bladeM, 0, 0.09, 0);
 		if (curve) bl.rotation.z = curve;
 	};
-	if (id === 'spikedclub') g.add(goblinClub());
+	if (W.kind === 'bow' && id !== 'rotbow') { // a recurve stave swept back from the grip, tips curling forward, with a taut string
+		const S = id === 'soldbow' ? { R: 0.72, A: 0.8, wood: 0x3e2a1c, tip: 0xc0c6cf, grip: 0xd9a520 } : { R: 0.62, A: 0.78, wood: 0x8a5a32, tip: 0xd9c9a0, grip: 0x4a2e1c };
+		const wood = new THREE.MeshStandardMaterial({ color: S.wood, roughness: 0.7 }), tipM = new THREE.MeshStandardMaterial({ color: S.tip, roughness: 0.4, metalness: id === 'soldbow' ? 0.6 : 0 });
+		const pts = [];
+		for (let i = 0; i <= 24; i++) { const a = -S.A + 2 * S.A * i / 24, f = Math.abs(a) / S.A; pts.push(new THREE.Vector3(0, S.R * Math.sin(a), -S.R * (1 - Math.cos(a)) * 0.9 + 0.09 * Math.max(0, (f - 0.72) / 0.28) ** 2)); }
+		// a tube round the curve, its rings scaled so the limb is thick at the grip and slender at the tips
+		const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.02, 12), tp = tube.attributes.position, curve = new THREE.CatmullRomCurve3(pts);
+		for (let i = 0; i < tp.count; i++) { const ring = Math.floor(i / 13), u = ring / 64, c = curve.getPointAt(u), f = Math.abs(u - 0.5) * 2, k = 1.25 - 0.6 * f;
+			tp.setXYZ(i, c.x + (tp.getX(i) - c.x) * k, c.y + (tp.getY(i) - c.y) * k, c.z + (tp.getZ(i) - c.z) * k); }
+		smoothNormals(tube);
+		add(tube, wood, 0, 0, 0);
+		add(spun([[0.001, -0.08], [0.03, -0.075], [0.033, 0], [0.03, 0.075], [0.001, 0.08]]), new THREE.MeshStandardMaterial({ color: S.grip, roughness: id === 'soldbow' ? 0.35 : 0.9, metalness: id === 'soldbow' ? 0.7 : 0 }), 0, 0, 0.005);
+		const ends = [pts[0], pts[24]];
+		for (const e of ends) add(new THREE.SphereGeometry(0.022, 12, 8), tipM, e.x, e.y, e.z);
+		add(new THREE.CylinderGeometry(0.0035, 0.0035, ends[1].y - ends[0].y, 6), new THREE.MeshStandardMaterial({ color: 0xeee6d0, roughness: 1 }), 0, 0, ends[0].z);
+	} else if (W.kind === 'shield') { // faces +Z, strap side to -Z
+		if (id === 'soldshield') { // a steel heater shield, blue field and a gold rim and crest
+			const shape = (k) => { const sh = new THREE.Shape(); sh.moveTo(-0.27 * k, 0.3 * k); sh.quadraticCurveTo(0, 0.36 * k, 0.27 * k, 0.3 * k); sh.quadraticCurveTo(0.3 * k, -0.08 * k, 0, -0.42 * k); sh.quadraticCurveTo(-0.3 * k, -0.08 * k, -0.27 * k, 0.3 * k); return sh; };
+			const ex = (k, d, b) => new THREE.ExtrudeGeometry(shape(k), { depth: d, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 4, curveSegments: 24 }).translate(0, 0, -d / 2);
+			add(ex(1.06, 0.02, 0.012), M.gold, 0, 0, -0.012);
+			add(ex(1, 0.028, 0.014), new THREE.MeshStandardMaterial({ color: 0x2f5d9a, roughness: 0.45, metalness: 0.35 }), 0, 0, 0.004);
+			add(new THREE.SphereGeometry(0.07, 20, 12).scale(1, 1.25, 0.35), M.gold, 0, 0.02, 0.03);
+			add(new THREE.CapsuleGeometry(0.012, 0.42, 4, 10), M.gold, 0, -0.03, 0.026);
+		} else if (id === 'woodshield') { // round planks with an iron rim, two iron bands and a boss
+			add(spun([[0.001, 0.035], [0.15, 0.03], [0.29, 0.012], [0.31, -0.005], [0.29, -0.02], [0.001, -0.015]], 32).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.85 }), 0, 0, 0);
+			add(new THREE.TorusGeometry(0.305, 0.018, 10, 48), M.dark, 0, 0, 0.0);
+			for (const y of [-0.12, 0.12]) add(new THREE.CapsuleGeometry(0.012, 0.5 * Math.sqrt(1 - (y / 0.31) ** 2) * 1.1, 4, 8).rotateZ(Math.PI / 2), M.dark, 0, y, 0.03);
+			add(new THREE.SphereGeometry(0.06, 18, 12).scale(1, 1, 0.6), M.dark, 0, 0, 0.035);
+		} else { // a dented pot lid with a knob
+			add(spun([[0.001, 0.045], [0.1, 0.04], [0.2, 0.018], [0.23, 0.0], [0.225, -0.008], [0.001, -0.004]], 28).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.35, metalness: 0.7 }), 0, 0, 0);
+			add(new THREE.SphereGeometry(0.035, 14, 10).scale(1.3, 1.3, 0.8), M.dark, 0, 0, 0.055);
+		}
+		add(new THREE.CapsuleGeometry(0.014, 0.14, 4, 8), M.grip, 0, 0, -0.04); // the strap behind
+	} else if (id === 'spikedclub') g.add(goblinClub());
 	else if (id === 'rotbow') g.add(goblinBowMesh());
 	else if (id === 'mossmaul') { // a root-bound haft with a chunk of the warden's heart-stone for a head
 		add(spun([[0.001, -0.15], [0.04, -0.14], [0.034, 0.2], [0.042, 0.5], [0.036, 0.8], [0.001, 0.82]]), M.bark, 0, 0, 0);
@@ -1675,7 +1749,7 @@ function weaponMesh(id) {
 		add(new THREE.CapsuleGeometry(0.04, 0.1, 6, 12), M.dark, 0, 0.68, 0);
 		add(new THREE.ConeGeometry(0.035, 0.12, 12).rotateZ(Math.PI / 2), M.dark, -0.08, 0.68, 0);
 	}
-	const tip = new THREE.Object3D(); tip.position.y = W.kind === 'spear' ? 1.4 : id === 'spikedclub' ? 1.2 : id === 'rotbow' ? 0.4 : id === 'mossmaul' ? 0.95 : W.kind === 'club' ? 0.7 : W.kind === 'axe' ? 0.75 : id === 'warblade' ? 1.2 : 0.85; g.add(tip); g.userData.tip = tip;
+	const tip = new THREE.Object3D(); tip.position.y = isGear(id) ? 0.3 : W.kind === 'spear' ? 1.4 : id === 'spikedclub' ? 1.2 : id === 'rotbow' ? 0.4 : id === 'mossmaul' ? 0.95 : W.kind === 'club' ? 0.7 : W.kind === 'axe' ? 0.75 : id === 'warblade' ? 1.2 : 0.85; g.add(tip); g.userData.tip = tip;
 	return g;
 }
 function curWeapon() { const w = P.weapons[P.wi]; return w ? { ...WEAPONS[w.id], id: w.id, inst: w } : null; }
@@ -1738,6 +1812,125 @@ function updateWeaponUI() {
 	if (invOpen) renderInv();
 }
 
+// ---- bows and shields: their own pouches, each with one equipped
+const curBow = () => { const b = P.bows[P.bi]; return b ? { ...WEAPONS[b.id], id: b.id, inst: b } : null; };
+const curShield = () => { const b = P.shields[P.si]; return b ? { ...WEAPONS[b.id], id: b.id, inst: b } : null; };
+function addGear(id, dur) {
+	const W = WEAPONS[id], bow = W.kind === 'bow';
+	(bow ? P.bows : P.shields).push({ id, dur: dur ?? W.dur });
+	if (bow) { P.bi = P.bows.length - 1; if (P.arrows < 10 && !P.gotBow) { P.arrows += 10; P.gotBow = true; } }
+	else P.si = P.shields.length - 1;
+	refreshGearModels(); updateGearUI();
+	log(`${wimg(id)} You got the <b>${W.name}</b>!`, '#ffe39a');
+	if (bow) hint('bow', '🏹 Hold <span class="kbd">RMB</span> to draw your bow and aim, let go to shoot. Arrows you see stuck in the ground can be picked up by walking over them.');
+	else hint('shield', '🛡️ Hold <span class="kbd">G</span> to raise your shield. It blocks blows from the front; raise it just before a hit for a <b>perfect guard</b> that knocks the attacker off balance.');
+}
+function equipGear(kind, i) { if (kind === 'bow') P.bi = P.bi === i ? -1 : i; else P.si = P.si === i ? -1 : i; refreshGearModels(); updateGearUI(); sfx.whoosh(); }
+function dropGearAt(kind, i) {
+	const list = kind === 'bow' ? P.bows : P.shields, g = list[i]; if (!g) return;
+	list.splice(i, 1);
+	spawnGroundWeapon(g.id, P.pos.x + Math.sin(P.yaw) * 1.2, P.pos.z + Math.cos(P.yaw) * 1.2, g.dur);
+	if (kind === 'bow') P.bi = P.bi === i ? -1 : P.bi > i ? P.bi - 1 : P.bi; else P.si = P.si === i ? -1 : P.si > i ? P.si - 1 : P.si;
+	refreshGearModels(); updateGearUI(); log(`You drop the ${WEAPONS[g.id].name}.`);
+}
+function wearGear(kind, n = 1) {
+	const g = kind === 'bow' ? curBow() : curShield(); if (!g) return;
+	if ((g.inst.dur -= n) > 0) { updateGearUI(); return; }
+	const list = kind === 'bow' ? P.bows : P.shields, i = list.indexOf(g.inst);
+	list.splice(i, 1); if (kind === 'bow') P.bi = P.bows.length ? 0 : -1; else P.si = P.shields.length ? 0 : -1;
+	particles.emit({ x: P.pos.x, y: P.pos.y + 1, z: P.pos.z }, { count: 24, color: 0xdde6f0, speed: 5, life: 0.5, size: 0.3, gravity: 12 });
+	sfx.crit(); log(`💔 Your <b>${g.name}</b> broke!`, '#ff9a7a');
+	refreshGearModels(); updateGearUI();
+}
+function updateGearUI() {
+	const b = curBow(), sh = curShield(), eb = $('eq-b'), es = $('eq-s');
+	if (eb) { eb.classList.toggle('hidden', !P.bows.length); eb.innerHTML = b ? `${wimg(b.id, 'wbig')}<em>${P.arrows}</em><div class="dur"><i style="width:${b.inst.dur / b.dur * 100}%;background:${durColor(b.inst.dur / b.dur)}"></i></div>` : `<span class="none">🏹</span><em>${P.arrows}</em>`; }
+	if (es) { es.classList.toggle('hidden', !P.shields.length); es.innerHTML = sh ? `${wimg(sh.id, 'wbig')}<div class="dur"><i style="width:${sh.inst.dur / sh.dur * 100}%;background:${durColor(sh.inst.dur / sh.dur)}"></i></div>` : '<span class="none">🛡️</span>'; }
+	if (invOpen) renderInv();
+}
+// the hero's bow and shield: in the left fist while in use (the bow while aiming, the shield always, held up
+// in front while guarding), otherwise slung on the back
+function makeGearMounts(c) {
+	const k = MODEL_DEFS.hero.height / 1.45, mk = (parent, sc) => { const g = new THREE.Group(); g.scale.setScalar(sc); parent.add(g); return g; };
+	const wob = P.golem && P.golem.wob, D = P.golem && P.golem.D;
+	// sized for the stocky golem: the hand holders sit outside its 0.75 wobble group, the back ones inside it
+	P.gearHand = { bow: mk(c.root, k * 0.75 * 0.85), shield: mk(c.root, k * 0.75 * 0.62) };
+	P.gearBack = { bow: mk(wob || c.root, k * 0.85), shield: mk(wob || c.root, k * 0.62) };
+	if (D) {
+		P.gearBack.bow.position.set(D.bx + 0.05, D.b0 + D.bh * 0.62, D.bz - 0.29); P.gearBack.bow.rotation.set(0, Math.PI, 0.75);
+		P.gearBack.shield.position.set(D.bx - 0.02, D.b0 + D.bh * 0.5, D.bz - 0.3); P.gearBack.shield.rotation.set(0.12, Math.PI, 0);
+	}
+	P.nocked = new THREE.Group(); // the arrow on the string while drawing
+	const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.7, 6).rotateX(Math.PI / 2).translate(0, 0, 0.2), new THREE.MeshStandardMaterial({ color: 0x8a6a44 }));
+	const head = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.07, 10).rotateX(Math.PI / 2).translate(0, 0, 0.58), new THREE.MeshStandardMaterial({ color: 0xc0c6cf, metalness: 0.6, roughness: 0.4 }));
+	P.nocked.add(shaft, head); P.gearHand.bow.add(P.nocked);
+	P.fistL = c.root.getObjectByName('fistL');
+	refreshGearModels();
+}
+function refreshGearModels() {
+	if (!P.gearHand) return;
+	for (const kind of ['bow', 'shield']) {
+		const g = kind === 'bow' ? curBow() : curShield();
+		for (const h of [P.gearHand[kind], P.gearBack[kind]]) { for (const ch of [...h.children]) if (ch !== P.nocked) h.remove(ch); if (g) { const m = weaponMesh(g.id); m.traverse(o => { if (o.isMesh) o.castShadow = true; }); h.add(m); } }
+	}
+}
+const _gq = new THREE.Quaternion(), _ge = new THREE.Euler();
+function updateGear(dt) {
+	if (!P.gearHand) return;
+	P.guardK = THREE.MathUtils.lerp(P.guardK, P.guard ? 1 : 0, 1 - Math.exp(-18 * dt));
+	const aiming = !!P.aim, b = curBow(), sh = curShield();
+	P.gearHand.bow.visible = aiming && !!b; P.gearBack.bow.visible = !aiming && !!b;
+	P.gearHand.shield.visible = !aiming && !!sh; P.gearBack.shield.visible = aiming && !!sh;
+	P.root.updateMatrixWorld(true);
+	const fist = P.fistL ? P.root.worldToLocal(P.fistL.getWorldPosition(_v1)) : _v1.set(0.25, 0.7, 0.3);
+	if (aiming && b) { // held out upright in front of the chest, pointing where you aim
+		const H = P.gearHand.bow, pitch = -Math.atan2(cam.target.y - camera.position.y, Math.hypot(cam.target.x - camera.position.x, cam.target.z - camera.position.z));
+		H.position.set(0.1, 0.8 - pitch * 0.25, 0.4); H.rotation.set(-pitch * 0.9 - 0.05, 0, -0.12);
+		const d = Math.min(1, P.aim.t / (b.draw || 0.65));
+		P.nocked.visible = P.arrows > 0; P.nocked.position.set(0, 0, -0.32 * d - 0.05);
+	}
+	if (sh && !aiming) { // on the forearm, facing out to the side; raised in front of the body when guarding
+		const H = P.gearHand.shield, g = P.guardK;
+		H.position.set(THREE.MathUtils.lerp(fist.x + 0.07, 0.04, g), THREE.MathUtils.lerp(fist.y, 0.78, g), THREE.MathUtils.lerp(fist.z, 0.42, g));
+		H.rotation.set(0, THREE.MathUtils.lerp(Math.PI / 2, -0.15, g), 0);
+	}
+	// arrows stuck in the ground can be picked up again
+	for (let i = stuckArrows.length - 1; i >= 0; i--) {
+		const m = stuckArrows[i].mesh.position;
+		if ((m.x - P.pos.x) ** 2 + (m.z - P.pos.z) ** 2 < 1.2 && Math.abs(m.y - P.pos.y) < 1.5) {
+			scene.remove(stuckArrows[i].mesh); stuckArrows.splice(i, 1); P.arrows++; sfx.coin();
+			ftext.add({ x: P.pos.x, y: P.pos.y + 2, z: P.pos.z }, '+1 arrow', 'heal', 0.6); updateGearUI();
+		}
+	}
+}
+// ---- the bow: hold RMB to draw (the camera moves over the shoulder), let go to loose an arrow at the crosshair
+function bowDown() {
+	if (P.dead || P.mounted || P.gliding || dialogOpen || invOpen || UHS.aiming || (UH && UH.held)) return;
+	if (!curBow()) { if (P.bows.length) log('🏹 Equip a bow from the inventory (<span class="kbd">Tab</span>).'); return; }
+	if (P.arrows <= 0) { log('🏹 You have no arrows! Buy them from a merchant, take them from archers, or pick up arrows stuck in the ground.', '#ffcf9a'); return; }
+	P.aim = { t: 0 }; P.attack.active = false; P.charge = null; P.emote = null; sfx.uhTurn();
+}
+function bowUp() {
+	const A = P.aim; if (!A) return; P.aim = null;
+	const b = curBow(); if (!b || P.arrows <= 0) return;
+	const draw = Math.min(1, A.t / (b.draw || 0.65)); if (draw < 0.25) return;
+	// what's under the crosshair: march along the camera ray to the first monster or the ground
+	const dir = camera.getWorldDirection(new THREE.Vector3()), o = camera.position, tgt = new THREE.Vector3();
+	let found = false;
+	for (let t = 2; t < 140 && !found; t += 0.5) {
+		tgt.copy(o).addScaledVector(dir, t);
+		if (tgt.y < getHeight(tgt.x, tgt.z)) { found = true; break; }
+		for (const e of enemies) { if (e.dead || e.hidden) continue; const ep = e.root.position, dy = tgt.y - (e.y + e.T.height * 0.5); if ((tgt.x - ep.x) ** 2 + (tgt.z - ep.z) ** 2 < (e.T.radius + 0.3) ** 2 && Math.abs(dy) < e.T.height * 0.6) { found = true; break; } }
+	}
+	const from = P.gearHand.bow.getWorldPosition(new THREE.Vector3()); from.y += 0.05;
+	const v = 30 + 22 * draw, g = 7, hx = tgt.x - from.x, hz = tgt.z - from.z, D = Math.hypot(hx, hz) || 1, dy = tgt.y - from.y;
+	const disc = v ** 4 - g * (g * D * D + 2 * dy * v * v);
+	const th = disc >= 0 ? Math.atan((v * v - Math.sqrt(disc)) / (g * D)) : Math.atan2(dy, D);
+	const aimDir = new THREE.Vector3(hx / D * Math.cos(th), Math.sin(th), hz / D * Math.cos(th));
+	fireProjectile(from, aimDir, v, 'player', P.damage * b.mult * (0.35 + 0.65 * draw), { r: 0.12, grav: g, arrow: true });
+	P.arrows--; wearGear('bow'); sfx.shoot(0); updateGearUI();
+}
+
 // ---- weapons lying in the world
 const groundWeapons = [];
 function spawnGroundWeapon(id, x, z, dur, ttl = Infinity) {
@@ -1756,6 +1949,12 @@ function spawnGroundWeapon(id, x, z, dur, ttl = Infinity) {
 }
 function pickUpWeapon(gw) {
 	const i = groundWeapons.indexOf(gw); if (i < 0) return;
+	if (isGear(gw.id)) { // bows and shields have their own pouches
+		const kind = WEAPONS[gw.id].kind, list = kind === 'bow' ? P.bows : P.shields, max = kind === 'bow' ? MAX_BOWS : MAX_SHIELDS;
+		if (list.length >= max) { log(`🎒 You can't carry more ${kind}s (${max}). Drop one from the inventory (<span class="kbd">Tab</span>).`); return; }
+		groundWeapons.splice(i, 1); scene.remove(gw.mesh);
+		addGear(gw.id, gw.dur); sfx.chest(); return;
+	}
 	if (P.weapons.length >= MAX_WEAPONS) {
 		const cur = curWeapon();
 		if (!cur) { log(`🎒 Your weapon pouch is full (${MAX_WEAPONS}). Equip one (hold <span class="kbd">C</span>) to swap it, or drop one with <span class="kbd">X</span>.`); return; }
@@ -1776,10 +1975,14 @@ function updateGroundWeapons(dt) {
 		if (d2 < 40 * 40 && Math.random() < dt * 0.7) particles.emit({ x: gw.x + (Math.random() - 0.5) * 0.8, y: gw.y + 0.4, z: gw.z + (Math.random() - 0.5) * 0.8 }, { count: 1, color: WEAPONS[gw.id].tier >= 2 ? 0xffd23f : 0xffffff, speed: 0.1, up: 0.4, life: 0.4, size: 0.2 });
 	}
 }
+function randomGearFor(tier) { // a bow or a shield for chests and scattered finds
+	const pool = Object.keys(WEAPONS).filter(k => isGear(k) && !WEAPONS[k].goblin && WEAPONS[k].tier <= tier);
+	return pool[Math.floor(Math.random() * pool.length)];
+}
 function randomWeaponFor(tier, biome) {
 	if (biome === 'snow' && Math.random() < 0.4) return 'frost';
 	if (biome === 'ash' && Math.random() < 0.4) return 'ember';
-	const pool = Object.keys(WEAPONS).filter(k => WEAPONS[k].tier <= tier && k !== 'warblade' && k !== 'mossmaul' && !WEAPONS[k].goblin);
+	const pool = Object.keys(WEAPONS).filter(k => WEAPONS[k].tier <= tier && k !== 'warblade' && k !== 'mossmaul' && !WEAPONS[k].goblin && !isGear(k));
 	const weighted = pool.flatMap(k => Array(WEAPONS[k].tier === tier ? 3 : 1).fill(k));
 	return weighted[Math.floor(Math.random() * weighted.length)];
 }
@@ -1793,8 +1996,16 @@ function scatterWeapons() {
 		spawnGroundWeapon(n < 10 ? 'branch' : randomWeaponFor(tier, biomeAt(x, z).biome.id), x, z); n++;
 	}
 	for (const c of CAMPS) spawnGroundWeapon(randomWeaponFor(Math.min(2, c.tier + 1), biomeAt(c.x, c.z).biome.id), c.x + 3, c.z - 3);
-	// a starter branch just outside Oakvale
+	// a starter branch, bow and pot lid just outside Oakvale
 	spawnGroundWeapon('branch', VILLAGES[0].x + 7, VILLAGES[0].z + 12);
+	spawnGroundWeapon('travbow', VILLAGES[0].x + 9, VILLAGES[0].z + 13);
+	spawnGroundWeapon('potlid', VILLAGES[0].x + 5, VILLAGES[0].z + 14);
+	// and a few bows and shields out in the wilds
+	for (let n = 0, tries = 0; n < 8 && tries < 2000; tries++) {
+		const x = (Math.random() - 0.5) * 1100, z = (Math.random() - 0.5) * 1100;
+		if (getHeight(x, z) < 2 || slopeY(x, z) < 0.8 || inZone(x, z, 6) || inPlateau(x, z, 10)) continue;
+		spawnGroundWeapon(randomGearFor(Math.hypot(x, z) < 250 ? 0 : 1), x, z); n++;
+	}
 }
 
 // ============================================================== armor (head / body / legs, sets, upgrades)
@@ -3076,7 +3287,7 @@ function spawnEnemy(type, x, z, opts = {}) {
 // ---- what a Rotling holds. Any weapon in the game can be held: it shows in the goblin's fist, sets how it fights
 // (a bow makes it an archer; clubs, axes and greatswords are heaved overhead, swords swept, spears thrust), wears
 // out as it lands hits, and falls to the ground when the goblin dies. Unarmed goblins go and pick weapons up.
-function heldStyle(id) { const k = WEAPONS[id].kind; return id === 'rotbow' ? 'bow' : k === 'sword' ? 'swing' : k === 'spear' ? 'thrust' : 'slam'; }
+function heldStyle(id) { const k = WEAPONS[id].kind; return k === 'bow' ? 'bow' : k === 'sword' ? 'swing' : k === 'spear' ? 'thrust' : 'slam'; }
 function armRotling(e, id, dur) {
 	if (!id) { rotlingHold(e, null); e.held = null; e.ai = null; return; }
 	const style = heldStyle(id);
@@ -3108,6 +3319,7 @@ function seekWeapon(e, dt) {
 		e.seekCd = 0.6;
 		let best = null, bd = 14;
 		for (const gw of groundWeapons) {
+			if (WEAPONS[gw.id].kind === 'shield') continue; // goblins don't bother with shields
 			if (gw.claim && gw.claim !== e && !gw.claim.dead && gw.claim.seek === gw) continue;
 			const d = Math.hypot(gw.x - pos.x, gw.z - pos.z); if (d < bd) { bd = d; best = gw; }
 		}
@@ -3214,6 +3426,7 @@ function killEnemy(e) {
 	const coins = Math.min(12, Math.ceil(g / 4));
 	for (let i = 0; i < coins; i++) dropPickup('gold', e.root.position, Math.ceil(g / coins));
 	if (Math.random() < 0.1 || e.type === 'boss') dropPickup('potion', e.root.position, 1);
+	if (e.held && e.held.style === 'bow') { const n = 3 + Math.floor(Math.random() * 4); P.arrows += n; updateGearUI(); ftext.add({ x: e.root.position.x, y: e.y + 2.1, z: e.root.position.z }, `+${n} arrows`, 'heal', 0.8); }
 	if (Math.random() < (e.type === 'bruiser' ? 0.6 : 0.3)) { addItem('meat', 1); ftext.add({ x: e.root.position.x, y: e.y + 2.5, z: e.root.position.z }, '+1 Raw Meat', 'heal', 0.8); }
 	// a Rotling drops whatever it was holding; anything else may drop a weapon by chance
 	const wasHolding = !!e.held; dropHeld(e);
@@ -3609,6 +3822,9 @@ function merchantDialog(n) {
 		{ label: `Buy 2 Ember Peppers (cold resistance) — 20g`, disabled: P.gold < 20, action: () => { P.gold -= 20; addItem('pepper', 2); sfx.coin(); merchantDialog(n); } },
 		{ label: `Buy 2 Frost Mint (heat resistance) — 20g`, disabled: P.gold < 20, action: () => { P.gold -= 20; addItem('mint', 2); sfx.coin(); merchantDialog(n); } },
 		{ label: `Buy a healing potion — 25g`, disabled: P.gold < 25, action: () => { P.gold -= 25; P.potions++; sfx.coin(); merchantDialog(n); } },
+		{ label: `Buy 10 arrows — 20g`, disabled: P.gold < 20, action: () => { P.gold -= 20; P.arrows += 10; P.gotBow = true; updateGearUI(); sfx.coin(); merchantDialog(n); } },
+		{ label: `Buy a Traveler's Bow — 60g`, disabled: P.gold < 60 || P.bows.length >= MAX_BOWS, action: () => { P.gold -= 60; addGear('travbow'); sfx.coin(); merchantDialog(n); } },
+		{ label: `Buy a Wooden Shield — 50g`, disabled: P.gold < 50 || P.shields.length >= MAX_SHIELDS, action: () => { P.gold -= 50; addGear('woodshield'); sfx.coin(); merchantDialog(n); } },
 		{ label: `Weapon training (+5 damage) — ${fc}g`, disabled: P.gold < fc || P.fist >= 10, action: () => { P.gold -= fc; P.fist++; sfx.levelUp(); merchantDialog(n); } },
 		{ label: `🛡️ Armour shop…`, action: () => armorShop(n) },
 		{ label: `⭐ Upgrade the armour you're wearing…`, action: () => upgradeShop(n) },
@@ -3645,7 +3861,7 @@ function openChest(c) {
 	if (Math.random() < 0.6) dropPickup('potion', { x: c.x, y: c.y + 0.5, z: c.z }, 1);
 	const apool = Object.keys(ARMOR).filter(id => ['climber', 'frost', 'ember'].includes(ARMOR[id].set) && !(id in P.gear.owned));
 	if (apool.length && Math.random() < 0.3) { const id = apool[Math.floor(Math.random() * apool.length)]; giveArmor(id); banner(ARMOR[id].name, 'Armour found!', 2.5); }
-	else if (Math.random() < 0.45) { const far = Math.hypot(c.x, c.z); spawnGroundWeapon(randomWeaponFor(far < 200 ? 1 : 2, biomeAt(c.x, c.z).biome.id), c.x + 1.5, c.z + 1.5); log('🗡️ There is a weapon in the chest!'); }
+	else if (Math.random() < 0.45) { const far = Math.hypot(c.x, c.z), gear = Math.random() < 0.3; spawnGroundWeapon(gear ? randomGearFor(far < 200 ? 0 : 1) : randomWeaponFor(far < 200 ? 1 : 2, biomeAt(c.x, c.z).biome.id), c.x + 1.5, c.z + 1.5); log(gear ? '🏹 There is something useful in the chest!' : '🗡️ There is a weapon in the chest!'); }
 	particles.emit({ x: c.x, y: c.y + 1, z: c.z }, { count: 50, color: 0xffd23f, speed: 6, up: 5, life: 1.2, size: 0.4, gravity: 6 });
 	sfx.chest(); log(`🎁 Treasure! (${P.chests.size}/${CHESTS.length} chests found)`);
 	gainXP(30);
@@ -4098,13 +4314,13 @@ function updateProps(dt) {
 
 // ============================================================== inventory (TotK-style): tabs, item grid, details, live hero view
 let invOpen = false, invTab = 'weapons', invSel = 0, invItems = [];
-const INV_TABS = [['weapons', '⚔️ Weapons'], ['armor', '🛡️ Armor'], ['materials', '🍎 Materials'], ['food', '🍲 Food'], ['key', '🔑 Key Items']];
+const INV_TABS = [['weapons', '⚔️ Weapons'], ['bows', '🏹 Bows'], ['shields', '🔰 Shields'], ['armor', '🛡️ Armor'], ['materials', '🍎 Materials'], ['food', '🍲 Food'], ['key', '🔑 Key Items']];
 const durColor = (f) => f > 0.5 ? '#7dff8a' : f > 0.2 ? '#ffd23f' : '#ff5a4a';
 function openInv(tab) {
 	if (!running || P.dead || dialogOpen || invOpen) return;
 	if (UH && UH.held) uhDrop();
 	if (UHS.aiming) toggleUltrahand();
-	quickCancel(); P.charge = null; P.emote = null;
+	quickCancel(); P.charge = null; P.emote = null; P.aim = null; P.guard = false; P.guardK = 0; updateGear(0);
 	invOpen = true; if (tab) invTab = tab; invSel = 0;
 	if (document.pointerLockElement) document.exitPointerLock();
 	$('inv').classList.remove('hidden'); $('hud').classList.add('hidden');
@@ -4120,6 +4336,11 @@ function invList() {
 	if (invTab === 'weapons') {
 		P.weapons.forEach((w, i) => L.push({ type: 'weapon', i, w }));
 		for (let i = P.weapons.length; i < MAX_WEAPONS; i++) L.push({ type: 'empty' });
+	} else if (invTab === 'bows' || invTab === 'shields') {
+		const bow = invTab === 'bows', list = bow ? P.bows : P.shields;
+		list.forEach((w, i) => L.push({ type: bow ? 'bow' : 'shield', i, w }));
+		for (let i = list.length; i < (bow ? MAX_BOWS : MAX_SHIELDS); i++) L.push({ type: 'empty' });
+		if (bow) L.push({ type: 'arrows', n: P.arrows });
 	} else if (invTab === 'armor') {
 		for (const slot of SLOTS) {
 			L.push({ type: 'label', text: SLOT_NAMES[slot] });
@@ -4146,6 +4367,8 @@ function invSlotHtml(it, i) {
 	const sel = i === invSel ? ' sel' : '';
 	if (it.type === 'empty') return `<div class="slot empty${sel}" data-i="${i}"></div>`;
 	if (it.type === 'weapon') { const W = WEAPONS[it.w.id], f = it.w.dur / W.dur; return `<div class="slot${sel}${it.i === P.wi ? ' eq' : ''}" data-i="${i}">${wimg(it.w.id)}<i class="dur" style="width:${f * 54}px;background:${durColor(f)}"></i></div>`; }
+	if (it.type === 'bow' || it.type === 'shield') { const W = WEAPONS[it.w.id], f = it.w.dur / W.dur, on = it.i === (it.type === 'bow' ? P.bi : P.si); return `<div class="slot${sel}${on ? ' eq' : ''}" data-i="${i}">${wimg(it.w.id)}<i class="dur" style="width:${f * 54}px;background:${durColor(f)}"></i></div>`; }
+	if (it.type === 'arrows') return `<div class="slot${sel}" data-i="${i}">➶<em>${it.n}</em></div>`;
 	if (it.type === 'armor') { const lv = P.gear.owned[it.id]; return `<div class="slot${sel}${P.gear.eq[ARMOR[it.id].slot] === it.id ? ' eq' : ''}" data-i="${i}">${aimg(it.id)}${lv ? `<span class="stars">${'★'.repeat(lv)}</span>` : ''}</div>`; }
 	if (it.type === 'raw') return `<div class="slot${sel}" data-i="${i}">${iimg(it.id)}<em>${it.n}</em></div>`;
 	if (it.type === 'potion') return `<div class="slot${sel}" data-i="${i}">🧪<em>${it.n}</em></div>`;
@@ -4154,7 +4377,7 @@ function invSlotHtml(it, i) {
 	return '';
 }
 function invDetail(it) {
-	if (!it || it.type === 'empty' || it.type === 'label') return `<h2>${invTab === 'weapons' ? 'Empty slot' : 'Nothing here'}</h2><p>${invTab === 'weapons' ? `You can carry ${MAX_WEAPONS} weapons. Defeat bandits and open chests to find more.` : invTab === 'materials' ? 'Gather apples, peppers, mint and mushrooms in the wilds.' : invTab === 'food' ? 'Cook ingredients at any fire to make meals.' : ''}</p>`;
+	if (!it || it.type === 'empty' || it.type === 'label') return `<h2>${['weapons', 'bows', 'shields'].includes(invTab) ? 'Empty slot' : 'Nothing here'}</h2><p>${invTab === 'weapons' ? `You can carry ${MAX_WEAPONS} weapons. Defeat bandits and open chests to find more.` : invTab === 'bows' ? `You can carry ${MAX_BOWS} bows. Archers drop theirs; merchants sell them too.` : invTab === 'shields' ? `You can carry ${MAX_SHIELDS} shields. Look in chests, or buy one from a merchant.` : invTab === 'materials' ? 'Gather apples, peppers, mint and mushrooms in the wilds.' : invTab === 'food' ? 'Cook ingredients at any fire to make meals.' : ''}</p>`;
 	const btn = (label, act, alt) => `<button class="${alt ? 'alt' : ''}" data-act="${act}">${label}</button>`;
 	if (it.type === 'weapon') {
 		const W = WEAPONS[it.w.id], f = it.w.dur / W.dur, on = it.i === P.wi;
@@ -4164,6 +4387,15 @@ function invDetail(it) {
 			<p>${W.wide ? 'Sweeps everything in front of you. ' : ''}${W.reach > 1.2 ? 'Long reach. ' : ''}${W.speed < 0.9 ? 'Slow, heavy swings.' : W.speed > 1.05 ? 'Quick strikes.' : ''}</p>
 			<div class="acts">${btn(on ? 'Unequip' : 'Equip', 'primary')}${btn('Drop', 'drop', true)}</div>`;
 	}
+	if (it.type === 'bow' || it.type === 'shield') {
+		const W = WEAPONS[it.w.id], f = it.w.dur / W.dur, bow = it.type === 'bow', on = it.i === (bow ? P.bi : P.si);
+		return `<h2>${W.name}</h2><div class="sub">${bow ? 'bow' : 'shield'}</div>
+			<div class="big">${bow ? `➶ ${Math.round(P.damage * W.mult)}` : `🔰 ${W.guard}`}</div>
+			<p>Durability ${it.w.dur} / ${W.dur} <span style="display:inline-block;width:90px;height:6px;background:#0008;border-radius:3px;vertical-align:middle"><i style="display:block;height:100%;width:${f * 100}%;background:${durColor(f)};border-radius:3px"></i></span></p>
+			<p>${bow ? 'Hold <span class="kbd">RMB</span> to draw and aim, let go to shoot. A full draw flies farther and hits harder.' : 'Hold <span class="kbd">G</span> to raise it. Blocks blows from the front; raise it just before a hit for a perfect guard.'}</p>
+			<div class="acts">${btn(on ? 'Unequip' : 'Equip', 'primary')}${btn('Drop', 'drop', true)}</div>`;
+	}
+	if (it.type === 'arrows') return `<h2>Arrows</h2><div class="sub">×${it.n}</div><p>Shot from any bow. Buy them from merchants, take them from fallen archers, or pick up arrows stuck in the ground.</p>`;
 	if (it.type === 'armor') {
 		const A = ARMOR[it.id], S = SETS[A.set], lv = P.gear.owned[it.id], on = P.gear.eq[A.slot] === it.id, sb = setBonus() === A.set;
 		const E = A.effect && ARMOR_EFFECTS[A.effect];
@@ -4207,8 +4439,9 @@ function renderInv() {
 }
 function invAction(act) {
 	const it = invItems[invSel]; if (!it) return;
-	if (act === 'drop') { if (it.type === 'weapon') dropWeaponAt(it.i); renderInv(); return; }
+	if (act === 'drop') { if (it.type === 'weapon') dropWeaponAt(it.i); else if (it.type === 'bow' || it.type === 'shield') dropGearAt(it.type, it.i); renderInv(); return; }
 	if (it.type === 'weapon') { equip(it.i === P.wi ? -1 : it.i); }
+	else if (it.type === 'bow' || it.type === 'shield') equipGear(it.type, it.i);
 	else if (it.type === 'armor') equipArmor(it.id);
 	else if (it.type === 'raw') { const I = INGREDIENTS[it.id]; P.items[it.id]--; eat({ name: I.name, heal: I.heal, effect: I.effect, dur: 30 }); }
 	else if (it.type === 'potion') drinkPotion(true);
@@ -4518,11 +4751,12 @@ function updateCamera(dt) {
 	}
 	const tgt = _v1.set(P.pos.x, P.pos.y + (P.mounted ? 2.5 : 1.25), P.pos.z);
 	// Ultrahand: over-the-shoulder view so the crosshair isn't on the hero
-	cam.shoulder = THREE.MathUtils.lerp(cam.shoulder || 0, UHS.aiming ? 1 : 0, 1 - Math.exp(-8 * dt));
+	cam.shoulder = THREE.MathUtils.lerp(cam.shoulder || 0, UHS.aiming || P.aim ? 1 : 0, 1 - Math.exp(-8 * dt));
+	cam.aimK = THREE.MathUtils.lerp(cam.aimK || 0, P.aim ? 1 : 0, 1 - Math.exp(-8 * dt));
 	if (cam.shoulder > 0.001) { tgt.x += Math.cos(cam.yaw) * 1.3 * cam.shoulder; tgt.z -= Math.sin(cam.yaw) * 1.3 * cam.shoulder; tgt.y += 0.45 * cam.shoulder; }
 	cam.target.lerp(tgt, 1 - Math.exp(-18 * dt));
 	if (cam.target.distanceTo(tgt) > 5) cam.target.copy(tgt);
-	const d = cam.dist * (P.mounted ? 1.35 : 1) * (1 - 0.3 * (cam.shoulder || 0));
+	const d = cam.dist * (P.mounted ? 1.35 : 1) * (1 - 0.3 * (cam.shoulder || 0)) * (1 - 0.3 * (cam.aimK || 0));
 	const cp = Math.cos(cam.pitch);
 	const pos = _v2.set(Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp).multiplyScalar(d).add(cam.target);
 	const gh = Math.max(getHeight(pos.x, pos.z), 0) + 0.6;
@@ -4574,7 +4808,7 @@ addEventListener('keydown', (e) => {
 		case 'KeyE': if (UH && UH.held) uhGlue(); else interact(); break;
 		case 'KeyQ': dash(); break;
 		case 'KeyR': drinkPotion(); break;
-		case 'KeyG': if (!P.mounted && !P.dead) P.emote = P.emote ? null : 'dance'; break;
+		case 'KeyH': if (!P.mounted && !P.dead) P.emote = P.emote ? null : 'dance'; break;
 		case 'KeyM': mapOpen = !mapOpen; $('bigmap').classList.toggle('hidden', !mapOpen); break;
 		case 'KeyV': if (!P.mounted && !P.dead) P.emote = 'wave'; break;
 		case 'KeyC': quickDown('weapons'); break;
@@ -4600,8 +4834,9 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 	if (e.button === 0) { P.lmbDown = true; P.lmbT = clock; if (UHS.aiming) uhClick(); else attackPressed(); }
 	else if (e.button === 1) { toggleLock(); e.preventDefault(); }
 	else if (e.button === 2 && UH && UH.held) uhTurn(e.shiftKey);
+	else if (e.button === 2 && !UHS.aiming) bowDown();
 });
-addEventListener('mouseup', (e) => { if (e.button === 0) P.lmbDown = false; });
+addEventListener('mouseup', (e) => { if (e.button === 0) P.lmbDown = false; if (e.button === 2) bowUp(); });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousemove', (e) => {
 	if (!running || !locked || dialogOpen || invOpen) return;
@@ -4735,7 +4970,9 @@ function startGame(fromSave) {
 	else { TUT.on = true; TUT.i = Math.min(s.tut, TSTEPS.length - 1); P.hasGlider = !!s.hasGlider; P.tutCooked = !!s.tutCooked; }
 	populateCamps(s ? s.camps : []);
 	createPlayer();
-	if (s && Array.isArray(s.weapons)) { P.weapons = s.weapons.filter(w => WEAPONS[w.id]).slice(0, MAX_WEAPONS); equip(s.wi ?? -1); } else updateWeaponUI();
+	if (s && Array.isArray(s.weapons)) { P.weapons = s.weapons.filter(w => WEAPONS[w.id] && !isGear(w.id)).slice(0, MAX_WEAPONS); equip(s.wi ?? -1); } else updateWeaponUI();
+	if (s) { P.bows = (s.bows || []).filter(w => WEAPONS[w.id]); P.bi = Math.min(s.bi ?? -1, P.bows.length - 1); P.shields = (s.shields || []).filter(w => WEAPONS[w.id]); P.si = Math.min(s.si ?? -1, P.shields.length - 1); P.arrows = s.arrows || 0; P.gotBow = !!s.gotBow; }
+	refreshGearModels(); updateGearUI();
 	if (s) { if (s.items) P.items = s.items; if (Array.isArray(s.meals)) P.meals = s.meals; if (s.buffs) Object.assign(P.buffs, s.buffs); }
 	if (s) { P.towers = new Set(s.towers || []); P.caves = new Set(s.caves || []); P.colossi = new Set(s.colossi || []); P.maxHpBonus = s.maxHpBonus || 0; if (s.fog) fogFromString(s.fog); }
 	for (const t of TOWERS) if (P.towers.has(t.id)) { t.active = true; t.crystalMat.emissive.setHex(0x3dffa8); t.crystalMat.color.setHex(0xb8ffd8); t.padMat.color.setHex(0x3dffa8); t.beam.material.color.setHex(0x3dffa8); }
@@ -4859,7 +5096,7 @@ function frame(now) {
 		if ((revealT -= dt) <= 0 && !P.cave) { revealT = 0.5; reveal(P.pos.x, P.pos.z, 75); }
 		updatePatrols(wdt); updateTutorial(wdt); updateDay(wdt); updateFires(wdt); updateProps(wdt);
 		particles.update(wdt); dust.update(wdt); updateWorld(clock);
-		if (grass) { grass.mesh.visible = !P.cave; grass.update(clock, P.pos.x, P.pos.z, P.pos); } updateWeather(dt); updateGolem(dt);
+		if (grass) { grass.mesh.visible = !P.cave; grass.update(clock, P.pos.x, P.pos.z, P.pos); } updateWeather(dt); updateGolem(dt); updateGear(dt); $('crosshair').classList.toggle('bow', !!P.aim);
 		updateInteract(); updateZone(); updateQuestUI();
 		saveTimer -= dt; if (saveTimer <= 0) { saveTimer = 45; saveGame(true); }
 		if ((birdSfxT -= dt) <= 0) { birdSfxT = rand(2, 7); if (!isNight) sfx.bird(); }
@@ -4912,4 +5149,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, addGear, bowDown, bowUp, curBow, curShield, hurtPlayer, cam: cam, openInvTab: (t) => openInv(t), pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
