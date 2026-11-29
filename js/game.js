@@ -396,7 +396,7 @@ function createPlayer() {
 	P.yaw = 0;
 	c.anim.play('idle'); c.anim.update(0);
 	makeTunic(c);
-	makeGauntlet(c);
+	findPalm(c);
 	makeGlider(c);
 	makeWeaponMount(c);
 	makeAutomaton(c);
@@ -562,6 +562,8 @@ function refreshGolemArmor(c) {
 	setGolemGlow(shell ? SETS[shell].glow : 0x37ff8c, full ? 1.4 : 1);
 }
 
+// the golem's arms float out from the hidden human arms by this much, so they clear the pot (sg: +1 left, -1 right)
+const golemArmOut = (sg) => new THREE.Vector3(sg * 0.16, -0.06, 0);
 function makeAutomaton(c) {
 	const F = fitOf(c), J = F.at, H = F.head;
 	for (const o of c.meshes) if (o.isSkinnedMesh) o.visible = false;
@@ -662,7 +664,7 @@ function makeAutomaton(c) {
 	// arms: no upper arm at all, just a floating shoulder stone, an elbow orb, a heavy gauntlet and a cube fist.
 	// The whole arm sits out by `ao` so it clears the pot.
 	for (const s of ['L', 'R']) {
-		const sg = s === 'L' ? 1 : -1, ao = V(sg * 0.16, -0.06, 0), va = (n) => v(n).add(ao);
+		const sg = s === 'L' ? 1 : -1, ao = golemArmOut(sg), va = (n) => v(n).add(ao);
 		const sh = mesh('UpperArm' + s, roundedBox(0.13, 0.11, 0.13, 0.04), M.arm, va('UpperArm' + s).add(V(sg * 0.01, -0.02, 0))); sh.rotation.z = -sg * 0.3;
 		orb('UpperArm' + s, va('UpperArm' + s).add(V(-sg * 0.06, -0.02, 0)), 0.026);
 		orb('LowerArm' + s, va('LowerArm' + s), 0.03);
@@ -998,7 +1000,7 @@ function updatePlayer(dt) {
 	P.perfectT -= dt;
 	if (P.flurryT > 0 && (P.flurryT -= dt) <= 0) $('flurry').classList.remove('on');
 	if (P.mounted) { updateMounted(dt); return; }
-	if (updateRush(dt)) { P.root.rotation.y = P.yaw; P.anim.update(dt); updateGauntlet(dt); return; }
+	if (updateRush(dt)) { P.root.rotation.y = P.yaw; P.anim.update(dt); return; }
 
 	const inp = inputDir();
 	let speed = 7.2;
@@ -1125,6 +1127,7 @@ function updatePlayer(dt) {
 	else if (P.emote) P.anim.play(P.emote, { fade: 0.3 });
 	else P.anim.play('idle', { fade: 0.25 });
 	P.anim.update(dt);
+	reachArm(dt);
 	// lean into climbs, tilt forward under the glider
 	P.pivot.rotation.x = THREE.MathUtils.lerp(P.pivot.rotation.x, P.climbing ? 0.5 : P.gliding ? 0.3 : P.sliding ? -0.25 : P.charge ? -0.15 : 0, 1 - Math.exp(-8 * dt));
 	P.pivot.rotation.z = 0;
@@ -1136,7 +1139,6 @@ function updatePlayer(dt) {
 	updateGlider(dt);
 	P.hurtT -= dt;
 	flashMats(P.mats, P.hurtT > 0 ? 0xff2200 : null);
-	updateGauntlet(dt);
 }
 
 function onLand(impact = 0) {
@@ -1414,7 +1416,7 @@ function makeTunic(c) {
 	pinToBone(c, 'Head', hood);
 	P.hood = hood;
 }
-// ---- the right arm: an ancient relic arm (dark weathered skin, glowing jade veins, gold rings) built from SheenChair's materials
+// ---- material and limb helpers built from SheenChair's materials
 function prepMat(src, color) {
 	const m = src.clone();
 	for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'sheenColorMap', 'sheenRoughnessMap']) {
@@ -1432,109 +1434,34 @@ function segment(a, b, r0, r1, mat, radial = 14) {
 	mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
 	return mesh;
 }
-// a glowing vein that winds over the surface of a limb segment
-function vein(A, B, r0, r1, phase, turns, mat, seed, thick = 0.0045) {
-	const a = new THREE.Vector3(...A), d = new THREE.Vector3(...B).sub(a);
-	const ax = d.clone().normalize(), u = new THREE.Vector3(0, 0, 1).cross(ax).normalize(), w = ax.clone().cross(u);
-	const pts = [];
-	for (let i = 0; i <= 14; i++) {
-		const t = i / 14, ang = phase + turns * t * TAU + Math.sin(t * 9 + seed) * 0.35, r = THREE.MathUtils.lerp(r0, r1, t);
-		pts.push(a.clone().addScaledVector(d, t).addScaledVector(u, Math.cos(ang) * r).addScaledVector(w, Math.sin(ang) * r));
-	}
-	return new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, thick, 5), mat);
-}
-function ring(center, axis, r, tube, mat, seg = 24) {
-	const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 6, seg), mat);
-	m.position.fromArray(center);
-	m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...axis).normalize());
-	return m;
-}
-function makeGauntlet(c) {
-	const CM = ASSETS.chairMats; if (!CM) return;
-	const J = fitOf(c).at, at3 = (n) => J[n].toArray();
-	const base = CM.metal || ASSETS.fabric.leather;
-	// weathered, ancient skin: the chair's black wood grain, tinted deep moss-charcoal
-	const skin = prepMat(CM['wood Brown'] || ASSETS.fabric.leather, 0x7aa88c); skin.emissive = new THREE.Color(0x0c2418); skin.metalness = 0; skin.metalnessMap = null; skin.map = null; skin.roughness = 0.75; // keep only the wood grain's normal map
-	const stone = prepMat(CM['wood Brown'] || ASSETS.fabric.leather, 0x4a5248); stone.color.setHex(0x8a958c); stone.map = null; stone.metalnessMap = null; stone.metalness = 0.1; stone.roughness = 0.7;
-	const gold = prepMat(base, 0xe8b44a); gold.metalness = 0.55; gold.roughness = 0.28; gold.emissive = new THREE.Color(0x3a2400);
-	const glow = new THREE.MeshStandardMaterial({ color: 0xb8ffd8, emissive: 0x3dffa8, emissiveIntensity: 2, roughness: 0.2, metalness: 0 });
-	const sub = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
-	const axisOf = (a, b) => b.map((x, i) => x - a[i]);
-	const S0 = at3('UpperArmR'), E0 = at3('LowerArmR'), W0 = at3('WristR');
-	const out = new THREE.Vector3(-1, 0, 0); // the hero's right side
-
-	// shoulder: a carved stone pauldron with a gold rim and a glowing sigil
-	const sh = new THREE.Group(), shAt = new THREE.Vector3(...S0).add(new THREE.Vector3(-0.025, 0.035, 0));
-	const dome = new THREE.Mesh(new THREE.SphereGeometry(0.072, 18, 10, 0, TAU, 0, Math.PI / 2), stone);
-	dome.position.copy(shAt); dome.rotation.z = 0.55; dome.scale.set(1, 0.8, 1.1); sh.add(dome);
-	const rimP = new THREE.Mesh(new THREE.TorusGeometry(0.071, 0.007, 6, 24).rotateX(Math.PI / 2), gold);
-	rimP.position.copy(dome.position); rimP.rotation.z = 0.55; rimP.scale.set(1, 1, 1.1); sh.add(rimP);
-	const sigilN = new THREE.Vector3(-0.85, 0.55, 0).normalize(), sigilAt = shAt.clone().addScaledVector(sigilN, 0.056);
-	const sig = ring(sigilAt.toArray(), sigilN.toArray(), 0.024, 0.004, glow, 20); sh.add(sig);
-	const sigDot = new THREE.Mesh(new THREE.CircleGeometry(0.009, 12), glow);
-	sigDot.position.copy(sigilAt).addScaledVector(sigilN, 0.002); sigDot.quaternion.copy(sig.quaternion); sh.add(sigDot);
-	pinToBone(c, 'ShoulderR', sh);
-
-	// upper arm: ancient skin with winding veins and a gold armlet
-	const ua = new THREE.Group(), rU = 0.05;
-	ua.add(segment(S0, E0, rU, rU * 0.94, skin, 16));
-	for (let i = 0; i < 3; i++) ua.add(vein(S0, E0, rU + 0.001, rU * 0.94 + 0.001, i * 2.1, 0.35, glow, i * 3));
-	ua.add(ring(sub(S0, E0, 0.35), axisOf(S0, E0), rU + 0.004, 0.008, gold));
-	pinToBone(c, 'UpperArmR', ua);
-
-	// forearm: swells to the wrist, gold bands studded with jade, veins converging on the hand
-	const la = new THREE.Group(), rE = 0.046, rW = 0.056;
-	const elbow = new THREE.Vector3(...E0), wrist = new THREE.Vector3(...W0), len = elbow.distanceTo(wrist);
-	const dir = wrist.clone().sub(elbow).normalize(), at = (t) => elbow.clone().addScaledVector(dir, t * len).toArray(), D = dir.toArray();
-	la.add(segment(at(0.0), at(0.97), rE, rW, skin, 18));
-	const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(rE * 1.02, 14, 10), skin); elbowCap.position.fromArray(at(0.0)); la.add(elbowCap);
-	for (let i = 0; i < 4; i++) la.add(vein(at(0.04), at(0.97), rE + 0.002, rW + 0.002, i * 1.57 + 0.4, -0.45, glow, i * 5 + 1));
-	for (const [t, r] of [[0.15, rE + 0.005], [0.88, rW + 0.004]]) {
-		la.add(ring(at(t), D, r, 0.009, gold, 28));
-		const u = new THREE.Vector3(0, 0, 1).cross(dir).normalize(), w = dir.clone().cross(u);
-		for (let j = 0; j < 6; j++) {
-			const g = new THREE.Mesh(new THREE.OctahedronGeometry(0.008, 0), glow), a = j / 6 * TAU;
-			g.position.fromArray(at(t)).addScaledVector(u, Math.cos(a) * (r + 0.008)).addScaledVector(w, Math.sin(a) * (r + 0.008));
-			la.add(g);
-		}
-	}
-	// a ring of floating runes orbiting the forearm
-	const orbit = new THREE.Group(); orbit.position.fromArray(at(0.52));
-	orbit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-	const runes = new THREE.Group(); orbit.add(runes);
-	const halo = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.002, 4, 48).rotateX(Math.PI / 2), glow); runes.add(halo);
-	for (let j = 0; j < 8; j++) {
-		const a = j / 8 * TAU, rr = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.02, 0.004), glow);
-		rr.position.set(Math.cos(a) * 0.11, 0, Math.sin(a) * 0.11); rr.rotation.y = -a + Math.PI / 2; rr.rotation.z = j % 2 ? 0.5 : -0.3;
-		runes.add(rr);
-	}
-	la.add(orbit);
-	pinToBone(c, 'LowerArmR', la);
-
-	// hand: gold claws on each finger and a glowing eye on the back of the hand
-	for (const [b0, b1] of [['Index2R', 'Index3R'], ['Middle2R', 'Middle3R'], ['Ring2R', 'Ring3R'], ['Thumb2R', 'Thumb3R']]) {
-		const f = new THREE.Group(), A = at3(b0), B = at3(b1), d = new THREE.Vector3(...axisOf(A, B)).normalize();
-		const tip = new THREE.Vector3(...B).addScaledVector(d, 0.03);
-		const claw = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.035, 6), gold);
-		claw.position.copy(tip); claw.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); f.add(claw);
-		f.add(ring(sub(A, B, 0.5), axisOf(A, B), 0.014, 0.003, glow, 14));
-		pinToBone(c, b0, f);
-	}
-	const hb = new THREE.Group();
-	const pc = wrist.clone(), mid = new THREE.Vector3(...at3('Middle2R'));
-	const hand = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), skin);
-	hand.position.copy(pc).lerp(mid, 0.45); hand.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), mid.clone().sub(pc).normalize());
-	hand.scale.set(0.048, 0.07, 0.04); hb.add(hand);
-	for (let i = 0; i < 3; i++) hb.add(vein(pc.toArray(), mid.toArray(), 0.047, 0.04, i * 2.1 + 1, 0.2, glow, i, 0.0035));
-	const backN = out.clone().add(new THREE.Vector3(0, 0.1, -0.25)).normalize(), backAt = pc.clone().lerp(mid, 0.4).addScaledVector(backN, 0.046);
-	const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.006, 6), gold);
-	plate.position.copy(backAt); plate.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), backN); hb.add(plate);
-	const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), glow);
-	eye.position.copy(backAt).addScaledVector(backN, 0.005); hb.add(eye);
-	pinToBone(c, 'WristR', hb);
-
-	P.gem = glow; P.runes = runes; P.orbit = orbit;
+// the bone Ultrahand's beam starts from
+function findPalm(c) {
 	c.model.traverse(o => { if (o.isBone && o.name === 'WristR') P.palm = o; });
+}
+
+// Ultrahand: the right arm reaches out toward the prop it is aiming at or holding (applied on top of the animation)
+const _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _ra = new THREE.Vector3(), _rb = new THREE.Vector3(), _rt = new THREE.Vector3();
+function reachArm(dt) {
+	if (!P.arm) { const b = {}; P.char.model.traverse(o => { if (o.isBone) b[o.name] = o; }); P.arm = { up: b.UpperArmR, lo: b.LowerArmR, wr: b.WristR }; P.reachK = 0; }
+	const A = P.arm; if (!A.up || !A.lo || !A.wr) return;
+	const on = UH && UHS.aiming && !P.gliding && !P.climbing && !P.dead && !P.mounted;
+	P.reachK = THREE.MathUtils.lerp(P.reachK, on ? 1 : 0, 1 - Math.exp(-10 * dt));
+	if (P.wHolder) P.wHolder.visible = !on; // the hand is busy, so the weapon is put away
+	if (P.reachK < 0.01) return;
+	if (UH.held) _rt.copy(UH.held.mesh.position);
+	else if (UH.target) _rt.copy(UH.target.mesh.position);
+	else { camera.getWorldDirection(_rt); _rt.multiplyScalar(6).add(camera.position); }
+	P.root.updateMatrixWorld(true);
+	// swing a bone so its segment (bone -> child) points at the target
+	const aim = (bone, child, k) => {
+		bone.getWorldPosition(_ra); child.getWorldPosition(_rb);
+		const cur = _rb.sub(_ra).normalize(), want = _rt.clone().sub(_ra).normalize();
+		_rq.setFromUnitVectors(cur, want); _rq.slerp(_rq2.identity(), 1 - k); // partial swing
+		bone.getWorldQuaternion(_rq2); _rq2.premultiply(_rq);
+		bone.parent.getWorldQuaternion(_rq).invert(); bone.quaternion.copy(_rq.multiply(_rq2));
+		bone.updateMatrixWorld(true);
+	};
+	aim(A.up, A.lo, P.reachK); aim(A.lo, A.wr, P.reachK);
 }
 
 // Pin a group (modelled in metres relative to the character's feet, facing +Z) to a bone.
@@ -1754,13 +1681,13 @@ function weaponMesh(id) {
 }
 function curWeapon() { const w = P.weapons[P.wi]; return w ? { ...WEAPONS[w.id], id: w.id, inst: w } : null; }
 function makeWeaponMount(c) {
-	// grip sits in the right fist, blade pointing forward and up from the forearm
-	const J = fitOf(c).at;
+	// grip sits in the golem's floating right fist, blade pointing forward and up from the forearm
+	const J = fitOf(c).at, ao = golemArmOut(-1);
 	const mount = new THREE.Group(), holder = new THREE.Group();
 	const elbow = J.LowerArmR, wrist = J.WristR;
 	const d = wrist.clone().sub(elbow).normalize(), fwd = new THREE.Vector3(0, 0, 1);
 	const axis = fwd.clone().addScaledVector(d, -fwd.dot(d)).normalize();
-	holder.position.copy(wrist).lerp(J.Middle2R, 0.55).lerp(J.Thumb2R, 0.25);
+	holder.position.copy(wrist).lerp(J.Middle3R, 0.7).add(ao); // the centre of the cube fist
 	holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
 	holder.scale.setScalar(MODEL_DEFS.hero.height / 1.45);
 	mount.add(holder); pinToBone(c, 'WristR', mount);
@@ -1865,6 +1792,7 @@ function makeGearMounts(c) {
 	const head = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.07, 10).rotateX(Math.PI / 2).translate(0, 0, 0.58), new THREE.MeshStandardMaterial({ color: 0xc0c6cf, metalness: 0.6, roughness: 0.4 }));
 	P.nocked.add(shaft, head); P.gearHand.bow.add(P.nocked);
 	P.fistL = c.root.getObjectByName('fistL');
+	P.palm = c.root.getObjectByName('fistR') || P.palm; // Ultrahand's beam comes out of the right fist
 	refreshGearModels();
 }
 function refreshGearModels() {
@@ -3093,21 +3021,6 @@ function updateMounted(dt) {
 	}
 	P.hurtT -= dt;
 	flashMats(P.mats, P.hurtT > 0 ? 0xff2200 : null);
-	updateGauntlet(dt);
-}
-function updateGauntlet(dt) {
-	if (!P.gem) return;
-	const surge = (P.attack.active ? 1.5 : 0) + (P.flurryT > 0 || P.rush ? 3 : 0) + (UH && UH.held ? 2.5 : UHS.aiming ? 1 : 0);
-	P.gem.emissiveIntensity = 1.4 + Math.sin(clock * 2.5) * 0.5 + surge;
-	P.runes.rotation.y += dt * (1.2 + surge * 4);
-	P.runes.position.y = Math.sin(clock * 2) * 0.012;
-	P.runes.rotation.x = Math.sin(clock * 1.3) * 0.12;
-	const sc = 1 + surge * 0.08;
-	P.runes.scale.lerp(_v2.set(sc, sc, sc), 1 - Math.exp(-10 * dt));
-	if (P.palm && Math.random() < dt * 3) {
-		P.palm.getWorldPosition(_v1);
-		particles.emit(_v1, { count: 1, color: 0x5dffb4, speed: 0.5, up: 0.9, life: 0.6, size: 0.13, spread: 0.15 });
-	}
 }
 function updateHorses(dt) {
 	for (const h of horses) {
@@ -4354,7 +4267,7 @@ function invList() {
 		for (const { m, idx } of Object.values(meals)) L.push({ type: 'meal', m, n: idx.length });
 	} else {
 		L.push({ type: 'key', icon: '🪂', name: 'Paraglider', text: 'Press <span class="kbd">Space</span> in mid-air to glide. Hot air from fires and lava vents lifts you up.' });
-		L.push({ type: 'key', icon: '✋', name: 'Relic Arm · Ultrahand', text: 'Press <span class="kbd">F</span> to lift props. Hold one against another and press <span class="kbd">E</span> to glue them; <span class="kbd">X</span> pulls them apart.' });
+		L.push({ type: 'key', icon: '✋', name: 'Ultrahand', text: 'Press <span class="kbd">F</span> to lift props. Hold one against another and press <span class="kbd">E</span> to glue them; <span class="kbd">X</span> pulls them apart.' });
 		L.push({ type: 'key', icon: '🗼', name: 'Skyview Towers', text: `${P.towers.size} / ${TOWERS.length} activated. Each one reveals part of the map.` });
 		L.push({ type: 'key', icon: '✨', name: 'Shrine Blessings', text: `${P.shrines.size} / ${SHRINES.length} shrines awakened: +${P.shrines.size * 15}% attack.` });
 		L.push({ type: 'key', icon: '❤️', name: 'Heart-stones', text: `${P.colossi.size} / ${Object.keys(COLOSSI).length} colossi defeated: +${P.maxHpBonus || 0} max health.` });
@@ -5101,7 +5014,7 @@ function frame(now) {
 		saveTimer -= dt; if (saveTimer <= 0) { saveTimer = 45; saveGame(true); }
 		if ((birdSfxT -= dt) <= 0) { birdSfxT = rand(2, 7); if (!isNight) sfx.bird(); }
 	} else if (invOpen) { // the hero poses for the inventory screen
-		P.anim.play('idle', { fade: 0.25 }); P.anim.update(dt); P.pivot.rotation.set(0, 0, 0); updateGauntlet(dt); particles.update(dt);
+		P.anim.play('idle', { fade: 0.25 }); P.anim.update(dt); P.pivot.rotation.set(0, 0, 0); particles.update(dt);
 	} else if (!running) {
 		clock += dt; updateDay(dt * 0.2); updateBirds(dt); if (grass) grass.update(clock, camera.position.x, camera.position.z, P.pos); updateNPCs(dt); updateHorses(dt); updateFires(dt); updateProps(dt); particles.update(dt); updateWorld(clock); updateWeather(dt);
 	}
