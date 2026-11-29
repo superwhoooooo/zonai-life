@@ -73,11 +73,20 @@ function tube(points, r, radial = 6) {
 // About 8 m tall. A boulder body under a cap of moss and autumn saplings, roots knotted round it, a low brow with
 // two deep amber eyes, and arms that are chains of boulders bound by roots. Its heart-stone glows through a crack
 // in its back and chest; when its fists are stuck in the ground after a slam, the heart-stone flares and is open to blows.
-export function makeWarden(scene) {
-	const { mats, meshes, M, add, grp } = kit();
-	const stone = M(0x6f6a5f), stoneDark = M(0x4d4943), moss = M(0x4d6a26, { roughness: 1 }), mossLight = M(0x6f8b33, { roughness: 1 });
-	const root = M(0x4a3322), glow = M(0xffb347, { emissive: 0xff8a1a, emissiveIntensity: 2.2, roughness: 0.4 });
-	const leafA = M(0xd9792b), leafB = M(0xb5452a), leafC = M(0x7f9a35), drape = M(0x3c5320, { roughness: 1, flatShading: false });
+// palettes: Grovemaw's own, the four biome colossi, and Warlord Vex (an ember-scorched giant)
+const WARDEN_PAL = {
+	grove: { stone: 0x6f6a5f, dark: 0x4d4943, moss: 0x4d6a26, mossL: 0x6f8b33, root: 0x4a3322, glow: 0xffb347, glowE: 0xff8a1a, leaves: [0xd9792b, 0xb5452a, 0x7f9a35], drape: 0x3c5320 },
+	snow: { stone: 0x9aa6b2, dark: 0x6c7682, moss: 0xe6eef5, mossL: 0xffffff, root: 0x4a4a52, glow: 0x9fe6ff, glowE: 0x4fc8ff, leaves: [0xdfe8f0, 0xb8c8d8, 0x7f9aa5], drape: 0xc8d6e0 },
+	desert: { stone: 0xc8956a, dark: 0x9a6a48, moss: 0xd9b27a, mossL: 0xe8c88e, root: 0x6a4a2a, glow: 0xffd23f, glowE: 0xffb000, leaves: [0x6a9a4a, 0x5a8a3a, 0xff5f8a], drape: 0x8a6a3a },
+	swamp: { stone: 0x5a5a48, dark: 0x3e3e30, moss: 0x3e5a22, mossL: 0x587a2e, root: 0x3a2e20, glow: 0x8cff6a, glowE: 0x5aff3a, leaves: [0x4a6a2a, 0x6a7a2a, 0x2e4a1a], drape: 0x2e4018 },
+	ash: { stone: 0x3a3230, dark: 0x241e1e, moss: 0x5a3a2a, mossL: 0x7a4a2a, root: 0x1e1614, glow: 0xff5a1a, glowE: 0xff3a00, leaves: [0x2a2020, 0x5a2a1a, 0xff6a2a], drape: 0x2a1a14 },
+	ember: { stone: 0x2e2828, dark: 0x1a1616, moss: 0x4a2418, mossL: 0x6a2e1a, root: 0x1a1210, glow: 0xff4a1a, glowE: 0xff2a00, leaves: [0x8a1a10, 0xd9441a, 0x3a1410], drape: 0x2a1410 },
+};
+export function makeWarden(scene, opts = {}) {
+	const { mats, meshes, M, add, grp } = kit(), P = WARDEN_PAL[opts.pal] || WARDEN_PAL.grove;
+	const stone = M(P.stone), stoneDark = M(P.dark), moss = M(P.moss, { roughness: 1 }), mossLight = M(P.mossL, { roughness: 1 });
+	const root = M(P.root), glow = M(P.glow, { emissive: P.glowE, emissiveIntensity: 2.2, roughness: 0.4 });
+	const leafA = M(P.leaves[0]), leafB = M(P.leaves[1]), leafC = M(P.leaves[2]), drape = M(P.drape, { roughness: 1, flatShading: false });
 	const model = new THREE.Group();
 	const hips = grp(model, 0, 2.3, 0);
 	add(hips, rockGeo(1.3, 1, 0.2, 1), stoneDark, 0, 0, 0, 1.4, 0.8, 1.0);
@@ -268,9 +277,33 @@ export function makeRotling(scene, opts = {}) {
 		const hand = grp(el, 0, -0.38, 0);
 		add(hand, R(36 + s), bark, 0, 0, 0.01, 0.07, 0.05, 0.08);
 		for (let i = 0; i < 3; i++) add(hand, cached('rclaw2', () => new THREE.ConeGeometry(0.022, 0.2, 4).translate(0, -0.1, 0)), claw, (i - 1) * 0.04, -0.02, 0.04).rotation.x = 0.45;
-		arms.push({ arm, el, s });
+		arms.push({ arm, el, s, hand });
 	}
-	const parts = { hips, legs, torso, neck, head, jaw, arms, eye, seed: Math.random() * 100 };
+	// weapons: a bow in the left hand (archers), or a huge spiked bone-and-stone club in the right (bruisers)
+	let weapon = null;
+	if (opts.weapon === 'bow') {
+		const wood = M(0x6b4a2a), string = M(0xe8e0c8, { roughness: 1 }), tip = M(0xdccfa6);
+		const bow = grp(arms[0].hand, 0, -0.02, 0.06); bow.rotation.set(0, Math.PI / 2, 0);
+		const limb = add(bow, cached('rbow', () => new THREE.TorusGeometry(0.46, 0.028, 4, 12, Math.PI * 0.82).rotateZ(Math.PI / 2 - Math.PI * 0.41)), wood, -0.16, 0, 0);
+		for (const k of [-1, 1]) add(bow, cone(0.035, 0.12), tip, -0.16 + Math.cos(k * Math.PI * 0.41) * 0.46, Math.sin(k * Math.PI * 0.41) * 0.46, 0).rotation.z = k * -0.6;
+		const str = add(bow, cached('rstr', () => new THREE.BoxGeometry(0.008, 1, 0.008)), string, 0.07, 0, 0, 1, 0.84, 1);
+		const arrow = grp(arms[1].hand, 0, -0.04, 0.02); // the nocked arrow, shown while drawing
+		add(arrow, cached('rarr', () => new THREE.CylinderGeometry(0.012, 0.012, 0.7, 4).rotateX(Math.PI / 2).translate(0, 0, 0.35)), wood);
+		add(arrow, cached('rarh', () => new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI / 2).translate(0, 0, 0.74)), tip);
+		arrow.visible = false;
+		weapon = { kind: 'bow', bow, str, arrow, limb };
+	} else if (opts.weapon === 'club') {
+		const wood = M(0x4a3322), stoneC = M(0x6f6a5f), band = M(0x2c2622, { metalness: 0.3, roughness: 0.6 });
+		const club = grp(arms[1].hand, 0, -0.04, 0.05); club.rotation.x = Math.PI - 0.35;
+		add(club, cached('rch', () => new THREE.CylinderGeometry(0.045, 0.06, 0.62, 6).translate(0, 0.25, 0)), wood);
+		add(club, rockGeo(1, 1, 0.25, 140), stoneC, 0, 0.78, 0, 0.2, 0.36, 0.2);
+		add(club, cached('rcb', () => new THREE.CylinderGeometry(0.2, 0.2, 0.08, 7)), band, 0, 0.55, 0);
+		add(club, cached('rcb2', () => new THREE.CylinderGeometry(0.17, 0.17, 0.07, 7)), band, 0, 1.0, 0);
+		for (let i = 0; i < 9; i++) { const a = i * 2.39, y = 0.62 + (i % 3) * 0.14; const sp = add(club, cone(0.035, 0.2), bone, Math.cos(a) * 0.18, y, Math.sin(a) * 0.18); sp.rotation.set(Math.sin(a) * 1.4, 0, -Math.cos(a) * 1.4); }
+		add(club, cone(0.05, 0.24), bone, 0, 1.18, 0);
+		weapon = { kind: 'club', club };
+	}
+	const parts = { hips, legs, torso, neck, head, jaw, arms, eye, weapon, seed: Math.random() * 100 };
 	const c = finish(scene, 'rotling', model, poseRotling, mats, meshes, parts);
 	model.scale.setScalar(opts.scale || 1);
 	return c;
@@ -296,11 +329,27 @@ function poseRotling(rig, dt) {
 	head.rotation.z = Math.sin(t * 0.8 + seed) * 0.15 + tw;
 	neck.rotation.x = -0.45 - crouch * 0.25 - leap * 0.2;
 	jaw.rotation.x = 0.12 + Math.max(0, Math.sin(t * 3.1 + seed)) * 0.15 + crouch * 0.75 + leap * 0.9;
+	const W = e.parts.weapon;
+	// archers: stand up, push the bow out, draw the string back to the cheek; the draw is slow and obvious
+	const draw = rig.weight('draw', W && W.kind === 'bow' && a === 'draw', 10, dt), pull = W && W.kind === 'bow' && a === 'draw' ? ease(1 - e.t / (e.drawT || 1)) : 0;
+	// bruisers: heave the club up over the head, then bring it down
+	const lift = rig.weight('lift', W && W.kind === 'club' && a === 'windup', 9, dt), smash = rig.weight('smash', W && W.kind === 'club' && a === 'slam', 22, dt);
 	for (let i = 0; i < 2; i++) {
 		const A = arms[i], sg = i ? 1 : -1;
-		A.arm.rotation.x = -0.85 - Math.sin(ph) * sg * 0.7 * mw - crouch * 0.4 - leap * 1.7 + Math.sin(t * 1.9 + i) * 0.05;
-		A.arm.rotation.z = A.s * (0.15 + crouch * 0.35 + leap * 0.3);
-		A.el.rotation.x = -0.3 - leap * 0.4 - mw * 0.25;
+		let ax = -0.85 - Math.sin(ph) * sg * 0.7 * mw - crouch * 0.4 * (W ? 0 : 1) - leap * 1.7 + Math.sin(t * 1.9 + i) * 0.05;
+		let az = A.s * (0.15 + crouch * 0.35 + leap * 0.3), ex = -0.3 - leap * 0.4 - mw * 0.25;
+		if (W && W.kind === 'bow') { // left arm out straight, right arm pulled back
+			ax = lerp(ax, i ? -1.75 + pull * 0.35 : -1.95, draw); az = lerp(az, i ? 0.25 : -0.05, draw); ex = lerp(ex, i ? -1.9 * pull - 0.2 : 0, draw);
+		}
+		if (W && W.kind === 'club' && i === 1) { ax = lerp(lerp(lerp(ax, -0.5, 1 - mw * 0.5), -2.9, lift), -1.25, smash); ex = lerp(lerp(lerp(ex, -1.1, 1 - mw * 0.5), -0.9, lift), -0.15, smash); }
+		if (W && W.kind === 'club' && i === 0) { ax = lerp(ax, -1.2, lift * (1 - smash)); }
+		A.arm.rotation.x = ax; A.arm.rotation.z = az; A.el.rotation.x = ex;
+	}
+	if (W && W.kind === 'bow') { W.arrow.visible = a === 'draw'; W.str.position.x = 0.07 + pull * 0.28 * draw; torso.rotation.x = lerp(torso.rotation.x, 0.3, draw); neck.rotation.x = lerp(neck.rotation.x, -0.05, draw); }
+	if (W && W.kind === 'club') {
+		torso.rotation.x = lerp(lerp(torso.rotation.x, 0.25, lift), 1.0, smash);
+		// resting on the shoulder, cocked behind the head in the wind-up, then swung out past the fist into the ground
+		W.club.rotation.x = lerp(lerp(Math.PI - 0.35, Math.PI - 0.15, lift), 0.35, smash);
 	}
 	e.model.position.y = -1.35 * (1 - ease(e.emergeK ?? 1));
 	e.model.rotation.x = (1 - (e.emergeK ?? 1)) * 0.6;

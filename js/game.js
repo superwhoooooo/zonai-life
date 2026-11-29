@@ -97,7 +97,6 @@ const MODEL_DEFS = {
 	woman_medieval: { url: PEOPLE + 'Woman_Medieval.glb', height: 1.62, yaw: 0, human: true },
 	woman_witch: { url: PEOPLE + 'Woman_Witch.glb', height: 1.62, yaw: 0, human: true },
 	woman_worker: { url: PEOPLE + 'Woman_Worker.glb', height: 1.64, yaw: 0, human: true },
-	xbot: { url: 'assets/models/Xbot.glb', height: 1.8, yaw: 0 },
 	horse: { url: 'assets/models/Horse.glb', height: 2.3, yaw: 0 },
 	flamingo: { url: 'assets/models/Flamingo.glb', size: 2.6, yaw: 0 },
 	parrot: { url: 'assets/models/Parrot.glb', size: 1.4, yaw: 0 },
@@ -2233,7 +2232,7 @@ function caveAt(x, z) { for (const c of CAVES) if ((x - c.cx) ** 2 + (z - c.cz) 
 function populateCaves() {
 	CAVES.forEach((c, i) => {
 		const tier = Math.min(3, 1 + (i % 3));
-		for (let k = 0; k < 3 + (i % 2); k++) { const a = 0.6 + k * 1.3, rr = 10 + (k % 2) * 8; spawnEnemy(k % 2 ? 'brute' : 'gunner', c.cx + Math.cos(a) * rr, c.cz + Math.sin(a) * rr, { tier }); }
+		for (let k = 0; k < 3 + (i % 2); k++) { const a = 0.6 + k * 1.3, rr = 10 + (k % 2) * 8; spawnEnemy(k % 2 ? 'bruiser' : 'archer', c.cx + Math.cos(a) * rr, c.cz + Math.sin(a) * rr, { tier }); }
 		spawnGroundWeapon(i % 2 ? 'frost' : 'ember', c.cx + 6, c.cz - c.r + 8);
 		for (let k = 0; k < 6; k++) { const a = Math.random() * TAU, rr = 8 + Math.random() * (c.r - 12), id = k % 3 ? 'glowcap' : 'truffle', x = c.cx + Math.cos(a) * rr, z = c.cz + Math.sin(a) * rr; const m = ingredientMesh(id); m.scale.setScalar(1.6); m.position.set(x, c.floor, z); scene.add(m); forage.push({ id, x, z, y: c.floor, mesh: m, regrow: 0 }); }
 	});
@@ -2269,7 +2268,7 @@ function strikePillar(k) {
 	}
 }
 function spawnTrialWave() {
-	const s = PZ.s, waves = [['gunner', 'gunner', 'gunner'], ['brute', 'brute', 'gunner', 'gunner']];
+	const s = PZ.s, waves = [['archer', 'archer', 'archer'], ['bruiser', 'bruiser', 'archer', 'archer']];
 	const list = waves[PZ.wave];
 	PZ.foes = list.map((type, i) => { const a = i / list.length * TAU, e = spawnEnemy(type, s.x + Math.cos(a) * 12, s.z + Math.sin(a) * 12, { tier: 2 }); e.trial = true; aggro(e); return e; });
 	particles.ring({ x: s.x, y: s.y + 1, z: s.z }, 1, { count: 60, color: 0xff7a2a, size: 0.8, life: 0.8, out: 18 });
@@ -2317,41 +2316,6 @@ function spawnColossi() {
 			break;
 		}
 	}
-}
-function colossusAI(e, dt, dx, dz, dist, mvx, mvz) {
-	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1), V = COLOSSI[e.variant];
-	let face = Math.atan2(dx, dz), anim = 'idle', ts = 1;
-	if (e.action === 'windup') {
-		e.t -= dt; face = null;
-		e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, -0.3, 1 - Math.exp(-6 * dt));
-		if (e.t <= 0) {
-			e.action = 'recover'; e.t = 1.1;
-			addShockwave(pos.x, e.y + 0.15, pos.z, { max: 13, speed: 17, owner: 'enemy', dmg: e.dmg, color: V.glow });
-			dust.ring({ x: pos.x, y: e.y + 0.3, z: pos.z }, 1, { count: 60, color: 0x8a7a60, size: 1.6, life: 1, out: 16, alpha: 0.7 });
-			sfx.boom(dist); shake = Math.max(shake, Math.max(0, 0.9 - dist / 40));
-			hint('colossus', '💥 Jump over the shockwave! Colossi are slow — hit them while they recover.');
-		}
-	} else if (e.action === 'throw') {
-		e.t -= dt;
-		if (e.t <= 0) {
-			const hand = new THREE.Vector3(pos.x + nx * 1.5, e.y + 4.2, pos.z + nz * 1.5), dir = new THREE.Vector3(P.pos.x + P.vx * 0.5 - hand.x, P.pos.y + 0.8 - hand.y, P.pos.z + P.vz * 0.5 - hand.z).normalize();
-			fireProjectile(hand, dir, 20, 'enemy', e.dmg * 0.8, { r: 0.7, color: V.rock });
-			sfx.boom(dist); e.action = 'recover'; e.t = 0.8;
-		}
-	} else if (e.action === 'recover') {
-		e.t -= dt; face = null;
-		e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, 0, 1 - Math.exp(-5 * dt));
-		if (e.t <= 0) e.action = null;
-	} else {
-		e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, 0, 1 - Math.exp(-5 * dt));
-		if (dist > 5) { mvx += nx * e.T.walk; mvz += nz * e.T.walk; anim = 'walk'; ts = 0.7; }
-		if (e.cd <= 0) {
-			if (dist < 9) { e.action = 'windup'; e.t = 1.0; e.cd = rand(3, 4.5); }
-			else if (dist < 32) { e.action = 'throw'; e.t = 0.9; e.cd = rand(3.5, 5); }
-		}
-	}
-	if (e.action === 'windup' || e.action === 'throw') e.flash = Math.max(e.flash, 0) ;
-	return { mvx, mvz, face, anim, ts };
 }
 function onColossusDefeated(e) {
 	P.colossi.add(e.variant);
@@ -2448,7 +2412,9 @@ function wardenAI(e, dt, dx, dz, dist, mvx, mvz) {
 		if (e.t <= 0) {
 			e.emergeK = 1; e.hidden = false; e.action = 'roar'; e.t = 1.8;
 			sfx.roar(dist); shake = Math.max(shake, 0.8);
-			banner('GROVEMAW', 'The Mossbound Warden', 3.5);
+			if (e.type === 'warden') banner('GROVEMAW', 'The Mossbound Warden', 3.5);
+			else if (e.type === 'boss') banner('WARLORD VEX', 'The Ember Colossus of the Iron Fortress', 3.5);
+			else banner(e.name.toUpperCase(), 'It was sleeping as a hill', 3);
 			addShockwave(pos.x, e.y + 0.2, pos.z, { max: 11, speed: 12, owner: 'enemy', dmg: e.dmg * 0.3, color: 0xb8d070 });
 		}
 		return out();
@@ -2577,6 +2543,74 @@ function onWardenDefeated(e) {
 }
 
 // ---- Rotlings: they burrow up, skitter at you and pounce
+// ---- Rotling archers: keep their distance, then a slow, obvious draw; the arrowhead glints just before release.
+// The arrow is aimed at where you are at that moment (no leading) and flies a real arc, so stepping aside dodges it.
+function archerAI(e, dt, dx, dz, dist, mvx, mvz) {
+	if (!e.aggro) { e.action = null; return null; }
+	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1);
+	let face = Math.atan2(dx, dz), anim = 'idle';
+	if (e.action === 'draw') {
+		e.t -= dt;
+		if (e.t < 0.4 && !e.glinted) { e.glinted = true; const h = archerHand(e); particles.emit(h, { count: 10, color: 0xffffff, speed: 1.2, life: 0.35, size: 0.5 }); particles.emit(h, { count: 4, color: 0xfff0a0, speed: 0.2, life: 0.5, size: 1.1 }); }
+		if (e.t <= 0) { shootArrow(e, dist); e.action = 'recover'; e.t = 0.55; e.cd = rand(2.0, 3.2) - e.tier * 0.2; e.glinted = false; }
+		return { mvx: mvx * 0.2, mvz: mvz * 0.2, face, anim, ts: 1 };
+	}
+	if (e.action === 'recover') { e.t -= dt; if (e.t <= 0) e.action = null; return { mvx, mvz, face, anim, ts: 1 }; }
+	if (dist > 26) { mvx += nx * e.T.run; mvz += nz * e.T.run; anim = 'run'; }
+	else if (dist < 9) { mvx -= nx * e.T.walk * 1.3; mvz -= nz * e.T.walk * 1.3; anim = 'walk'; }
+	else { if (Math.random() < dt * 0.4) e.strafe *= -1; mvx += -nz * e.strafe * e.T.walk; mvz += nx * e.strafe * e.T.walk; anim = 'walk'; }
+	if (e.cd <= 0 && dist < 40 && dist > 3) { e.action = 'draw'; e.drawT = e.t = Math.max(0.8, 1.2 - e.tier * 0.08); }
+	return { mvx, mvz, face, anim, ts: 1 };
+}
+function archerHand(e) {
+	const p = e.root.position, s = e.T.scale || 1;
+	return new THREE.Vector3(p.x + Math.sin(e.yaw) * 0.55 * s, e.y + 1.05 * s, p.z + Math.cos(e.yaw) * 0.55 * s);
+}
+function shootArrow(e, dist) {
+	const o = archerHand(e), v = 25 + e.tier * 1.5, g = 9;
+	const tx = P.pos.x, ty = P.pos.y + 0.9, tz = P.pos.z, hx = tx - o.x, hz = tz - o.z, D = Math.hypot(hx, hz) || 1, dy = ty - o.y;
+	// the low ballistic angle that lands on the target; if it's out of reach, the 45° throw
+	const disc = v ** 4 - g * (g * D * D + 2 * dy * v * v);
+	const th = disc >= 0 ? Math.atan((v * v - Math.sqrt(disc)) / (g * D)) : Math.PI / 4;
+	const dir = new THREE.Vector3(hx / D * Math.cos(th), Math.sin(th), hz / D * Math.cos(th));
+	fireProjectile(o, dir, v, 'enemy', e.dmg, { r: 0.12, color: 0xe8e0c8, grav: g, arrow: true });
+	sfx.shoot(dist);
+}
+// ---- Rotling bruisers: heave the spiked club overhead (a long, readable wind-up), then smash the ground in front
+function bruiserAI(e, dt, dx, dz, dist, mvx, mvz) {
+	if (!e.aggro) { e.action = null; return null; }
+	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1), s = e.T.scale || 1;
+	let face = Math.atan2(dx, dz), anim = 'idle';
+	e.t -= dt;
+	if (e.action === 'windup') {
+		mvx *= 0.2; mvz *= 0.2;
+		if (P.perfectT > 0 && dist < 3.6) triggerFlurry();
+		if (e.t < 0.3 && !e.glinted) { // a flash on the raised club: the swing is coming
+			e.glinted = true; const top = { x: pos.x - Math.sin(e.yaw) * 0.3 * s, y: e.y + 2.3 * s, z: pos.z - Math.cos(e.yaw) * 0.3 * s };
+			particles.emit(top, { count: 12, color: 0xffffff, speed: 1.5, life: 0.35, size: 0.6 }); particles.emit(top, { count: 4, color: 0xffd0a0, speed: 0.2, life: 0.5, size: 1.4 });
+		}
+		if (e.t <= 0) { e.action = 'slam'; e.t = 0.42; e.hitDone = false; e.glinted = false; }
+	} else if (e.action === 'slam') {
+		face = null;
+		const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
+		if (e.t > 0.3) { mvx += fx * 5; mvz += fz * 5; }
+		if (!e.hitDone && e.t < 0.3) {
+			e.hitDone = true;
+			const ix = pos.x + fx * 1.7 * s, iz = pos.z + fz * 1.7 * s, iy = getHeight(ix, iz);
+			dust.ring({ x: ix, y: iy + 0.2, z: iz }, 0.6, { count: 26, color: 0x8a7a60, size: 1.1, life: 0.7, out: 7, alpha: 0.6 });
+			sfx.thud(1.4, dist); shake = Math.max(shake, Math.max(0, 0.35 - dist / 40));
+			if (Math.hypot(P.pos.x - ix, P.pos.z - iz) < 1.9 && Math.abs(P.pos.y - iy) < 1.6) hurtPlayer(e.dmg, ix, iz, 12);
+		}
+		if (e.t <= 0) { e.action = 'recover'; e.t = 0.85; }
+	} else if (e.action === 'recover') {
+		face = null; if (e.t <= 0) e.action = null;
+	} else {
+		if (dist > 2.6) { mvx += nx * e.T.run * (1 + e.tier * 0.05); mvz += nz * e.T.run * (1 + e.tier * 0.05); anim = 'run'; }
+		if (dist < 3.6 && e.cd <= 0) { e.action = 'windup'; e.t = Math.max(0.55, 0.85 - e.tier * 0.06); e.cd = rand(1.6, 2.6); }
+	}
+	return { mvx, mvz, face, anim, ts: 1 };
+}
+
 function ghoulAI(e, dt, dx, dz, dist, mvx, mvz) {
 	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1);
 	if (e.action === 'emerge' || e.action === 'burrow') {
@@ -2879,15 +2913,15 @@ const npcs = [];
 const NAMES = ['Ada', 'Bram', 'Cora', 'Dell', 'Edda', 'Finn', 'Greta', 'Hale', 'Ivo', 'Juna', 'Kael', 'Lio', 'Mira', 'Nils', 'Orla', 'Pim', 'Quin', 'Rhea', 'Sten', 'Tova'];
 const ELDERS = { oakvale: 'Elder Maren', riverbend: 'Elder Tobias', stonehollow: 'Elder Ysolde', seawatch: 'Elder Corwin', plateau: 'Keeper Orla' };
 const CHATTER = [
-	'The bandits came with the ember-brutes… nobody knows where Vex found such creatures.',
+	'Rotlings crawled out of the earth and took the old camps… and something huge sleeps in the fortress.',
 	'They say the old shrines on the peaks still hold power. Look for the blue beams of light!',
 	'Wild horses roam the meadows. Hop on one — you will cross the isle in no time.',
 	'Night is dangerous. More bandit patrols roam once the sun goes down.',
 	'Drink from our well, friend. It will mend your wounds.',
 	'I hid a chest of coins somewhere in the hills years ago… never found it again.',
-	'The gunners keep their distance. Close in fast, or dash through their bolts!',
-	'If you see a brute lean back, it is about to lunge. Get out of the way!',
-	'A long spear keeps a brute at arm\'s length.',
+	'Rotling archers draw slowly. When the arrowhead glints, step sideways: the arrow flies to where you stood.',
+	'When a bruiser heaves its club over its head, get out from in front of it!',
+	'A long spear keeps a bruiser at arm\'s length.',
 	'The Warlord stomps the ground so hard it sends out a ring of fire. Jump over it!',
 ];
 // villagers stand on Quaternius people (hidden): makeFolk() builds a golem on each one's bones
@@ -2946,10 +2980,14 @@ function tickAnim(c, dt, d) {
 // ============================================================== enemies
 const enemies = [];
 const ETYPES = {
-	gunner: { model: 'man_farmer', hp: 50, dmg: 9, walk: 2.2, run: 5.0, aggro: 30, xp: 22, gold: [4, 10], name: 'Bandit Gunner', radius: 0.5, height: 1.85 },
-	brute: { model: 'xbot', hp: 85, dmg: 14, walk: 2.0, run: 6.0, aggro: 24, xp: 30, gold: [6, 14], name: 'Ember Brute', radius: 0.55, height: 2.0, scale: 1.12 },
-	colossus: { model: 'xbot', hp: 780, dmg: 24, walk: 1.7, run: 3.4, aggro: 28, xp: 450, gold: [140, 200], name: 'Colossus', radius: 1.1, height: 1.8, scale: 2.6, heavy: true },
-	boss: { model: 'man_king', hp: 2400, dmg: 20, walk: 3.0, run: 7.5, aggro: 36, xp: 900, gold: [400, 400], name: 'Warlord Vex', radius: 1.3, height: 4.6, scale: 2.5 },
+	// camp Rotlings: archers with a slow, readable draw, and bruisers with a huge spiked club
+	archer: { proc: 'rotling', weapon: 'bow', hp: 44, dmg: 10, walk: 2.3, run: 5.8, aggro: 32, xp: 22, gold: [4, 10], name: 'Rotling Archer', radius: 0.45, height: 1.3, wdrop: 0.22, ai: archerAI },
+	bruiser: { proc: 'rotling', weapon: 'club', scale: 1.55, hp: 95, dmg: 15, walk: 2.1, run: 5.4, aggro: 24, xp: 30, gold: [6, 14], name: 'Rotling Bruiser', radius: 0.65, height: 1.9, wdrop: 0.35, ai: bruiserAI },
+	// colossi are biome-coloured Grovemaws that sleep as hills; Warlord Vex is an ember-scorched one in the fortress
+	colossus: { proc: 'warden', hp: 900, dmg: 16, walk: 1.9, run: 3.2, aggro: 24, xp: 450, gold: [140, 200], name: 'Colossus', radius: 2.7, height: 7.5, heavy: true, armor: 0.55, weakMul: 2.5, wdrop: 0, ai: wardenAI, aiIdle: true, crumble: true,
+		init: (e) => { e.dormant = true; e.emergeK = 0; e.hidden = true; } },
+	boss: { proc: 'warden', pal: 'ember', hp: 3800, dmg: 30, walk: 2.1, run: 3.6, aggro: 30, xp: 900, gold: [400, 400], name: 'Warlord Vex', radius: 2.7, height: 7.5, heavy: true, boss: true, armor: 0.5, weakMul: 2.6, ai: wardenAI, aiIdle: true, crumble: true,
+		init: (e) => { e.dormant = true; e.emergeK = 0; e.hidden = true; } },
 	// original procedural monsters (js/creatures.js); ai() runs their behaviour, init() sets their starting state
 	ghoul: { proc: 'rotling', hp: 34, dmg: 7, walk: 2.4, run: 6.6, aggro: 22, xp: 14, gold: [1, 5], name: 'Rotling', radius: 0.4, height: 1.2, wdrop: 0.06, ai: ghoulAI,
 		init: (e, o) => { if (o.burrow) { e.action = 'emerge'; e.t = 1.4; e.emergeK = 0; e.hidden = true; } } },
@@ -2962,50 +3000,9 @@ const ETYPES = {
 };
 function spawnEnemy(type, x, z, opts = {}) {
 	const T = ETYPES[type], tier = opts.tier || 0;
-	const c = T.proc ? CREATURES[T.proc](scene, { tier, ...opts }) : makeCharacter(T.model, { uniqueMats: true, scale: T.scale || 1 });
-	if (type === 'brute') {
-		for (const m of c.mats) {
-			if (/joint/i.test(m.name)) { m.color.setHex(0x1a0c08); m.emissive.setHex(0xff4a00); m.emissiveIntensity = 0.9; }
-			else { m.color.setHex([0x7a1d12, 0x5a1a2e, 0x6e3410][tier % 3]); m.roughness = 0.6; }
-		}
-		attachToBone(c, 'mixamorigHead', hat('horns'), T.scale);
-	} else if (type === 'gunner') { // a bandit: dark leathers, a red mask, and an ember crossbow
-		dress(c, (name) => ({ LightBlue: 0x2e2a2a, Brown: 0x5a1a14, Beige: 0x2a2220, Red: 0x8a1a10, Brown2: 0x241c18 })[name]);
-		const F = fitOf(c), H = F.head, cloth = propMat(0x9a1e12, { flatShading: false, roughness: 0.9 });
-		const mask = new THREE.Group();
-		const wrap = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 18, 1, true, -1.9, 3.8), cloth); wrap.material.side = THREE.DoubleSide;
-		const mouthY = F.at.Head.y + 0.035, faceZ = F.at.Head.z + 0.035; // nose and mouth, under the eyes (the head box includes the hat brim, so not that)
-		wrap.scale.set(0.108, 0.06, 0.118); wrap.position.set(F.at.Head.x, mouthY, faceZ); mask.add(wrap);
-		const knot = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.11, 5), cloth); knot.position.set(F.at.Head.x, mouthY + 0.01, faceZ - 0.13); knot.rotation.x = -2.4; mask.add(knot);
-		pinToBone(c, 'Head', mask);
-		const J = F.at, bow = new THREE.Group(), wood = propMat(0x3a2414), steel = propMat(0x6a6a70, { metalness: 0.6, roughness: 0.4 });
-		const hand = J.WristR.clone().lerp(J.Middle2R, 0.5), fwd = J.WristR.clone().sub(J.LowerArmR).normalize();
-		const stock = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.42), wood); stock.position.set(0, 0, 0.12); bow.add(stock);
-		const limb = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 5, 16, Math.PI * 0.8), steel); limb.rotation.z = Math.PI * 0.1; limb.position.set(0, -0.15, 0.3); bow.add(limb);
-		const glowTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.025), propMat(0xff5522, { emissive: 0xff3311, emissiveIntensity: 1.5 })); glowTip.position.z = 0.34; bow.add(glowTip);
-		bow.position.copy(hand); bow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), fwd);
-		const grip = new THREE.Group(); grip.add(bow); pinToBone(c, 'WristR', grip); // pinToBone moves the group it's given, so wrap
-	} else if (type === 'colossus') {
-		const V = COLOSSI[opts.variant];
-		for (const m of c.mats) {
-			if (/joint/i.test(m.name)) { m.color.setHex(0x111111); m.emissive.setHex(V.glow); m.emissiveIntensity = 1.2; }
-			else { m.color.setHex(V.color); m.roughness = 0.95; m.metalness = 0; m.flatShading = true; }
-		}
-		const rocks = new THREE.Group(), rm = propMat(V.rock);
-		for (let i = 0; i < 7; i++) { const r = new THREE.Mesh(new THREE.DodecahedronGeometry(0.09 + Math.random() * 0.07, 0), rm); r.position.set((Math.random() - 0.5) * 0.3, 0.05 + Math.random() * 0.25, -0.12 - Math.random() * 0.08); rocks.add(r); }
-		attachToBone(c, 'mixamorigSpine2', rocks, T.scale);
-		const crown = new THREE.Group(), cm = propMat(V.glow, { emissive: V.glow, emissiveIntensity: 1.5 });
-		for (let i = 0; i < 3; i++) { const cr = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), cm); cr.scale.y = 2; cr.position.set((i - 1) * 0.07, 0.22, 0); cr.rotation.z = (i - 1) * 0.4; crown.add(cr); }
-		attachToBone(c, 'mixamorigHead', crown, T.scale);
-	} else if (type === 'boss') { // Warlord Vex: blackened plate, a blood-red surcoat, a burning crown
-		dress(c, (name, o, m) => {
-			if (name === 'Gold') { m.color.setHex(0xffb040); m.emissive.setHex(0xff4400); m.emissiveIntensity = 1.4; return; }
-			if (SKIN.has(name)) { m.color.multiply(new THREE.Color(0.8, 0.7, 0.7)); return; }
-			m.emissive.setHex(0x2a0000); m.emissiveIntensity = 1;
-			return { Metal: 0x3a3438, Metal_Dark: 0x1e1a1c, Blue: 0x6a0e0e, Beige: 0x2a1a14, DarkBrown: 0x1e1410, Hair_White: 0x2a2626 }[name];
-		});
-	}
-	const hpMul = type === 'boss' || T.boss ? 1 : 1 + tier * 0.45, dmgMul = type === 'boss' || T.boss ? 1 : 1 + tier * 0.3;
+	const clubbed = type === 'ghoul' && Math.random() < 0.2; // some plain Rotlings carry the big spiked club too
+	const c = CREATURES[T.proc](scene, { tier, weapon: clubbed ? 'club' : T.weapon, scale: T.scale, pal: type === 'colossus' ? opts.variant : T.pal, ...opts });
+	const hpMul = type === 'boss' || T.boss ? 1 : 1 + tier * 0.45, dmgMul = type === 'boss' || T.boss ? 1 : (1 + tier * 0.3) * (clubbed ? 1.25 : 1);
 	const e = {
 		...c, type, T, tier, hp: Math.round(T.hp * hpMul), maxHp: Math.round(T.hp * hpMul), dmg: T.dmg * dmgMul,
 		level: type === 'boss' ? 15 : 1 + tier * 2 + Math.floor(Math.random() * 2),
@@ -3027,7 +3024,7 @@ function spawnEnemy(type, x, z, opts = {}) {
 function aggro(e) {
 	if (e.aggro || e.dead || P.dead) return;
 	e.aggro = true; e.state = 'fight';
-	if (e.type === 'boss') { $('bossbar').classList.remove('hidden'); banner('WARLORD VEX', 'Lord of the Iron Fortress', 2.5); }
+	if (e.type === 'boss') $('bossbar').classList.remove('hidden');
 	if (e.camp) for (const o of e.camp.enemies) if (!o.aggro && !o.dead && Math.hypot(o.root.position.x - e.root.position.x, o.root.position.z - e.root.position.z) < 35) { o.aggro = true; o.state = 'fight'; o.cd = rand(0.5, 2); }
 }
 
@@ -3038,7 +3035,7 @@ function damageEnemy(e, dmg, dx, dz, knock, up = 0) {
 		if (e.weak) { dmg *= e.T.weakMul; ftext.add({ x: e.root.position.x, y: e.y + e.T.height * 0.8, z: e.root.position.z }, 'WEAK POINT!', 'crit', 0.6); }
 		else {
 			dmg *= e.T.armor;
-			if (e.type === 'warden') hint('warden-armor', '🪨 Grovemaw\'s stone hide turns your blows. Bait a <b>slam</b>: while its fists are stuck in the ground its heart-stone blazes — strike then!');
+			if (e.T.proc === 'warden') hint('warden-armor', '🪨 This giant\'s stone hide turns your blows. Bait a <b>slam</b>: while its fists are stuck in the ground its heart-stone blazes — strike then!');
 		}
 	}
 	const crit = Math.random() < 0.12;
@@ -3066,13 +3063,13 @@ function killEnemy(e) {
 	const coins = Math.min(12, Math.ceil(g / 4));
 	for (let i = 0; i < coins; i++) dropPickup('gold', e.root.position, Math.ceil(g / coins));
 	if (Math.random() < 0.1 || e.type === 'boss') dropPickup('potion', e.root.position, 1);
-	if (Math.random() < (e.type === 'brute' ? 0.6 : 0.3)) { addItem('meat', 1); ftext.add({ x: e.root.position.x, y: e.y + 2.5, z: e.root.position.z }, '+1 Raw Meat', 'heal', 0.8); }
-	const wChance = e.type === 'boss' ? 1 : e.T.wdrop ?? (e.type === 'brute' ? 0.35 : 0.22);
+	if (Math.random() < (e.type === 'bruiser' ? 0.6 : 0.3)) { addItem('meat', 1); ftext.add({ x: e.root.position.x, y: e.y + 2.5, z: e.root.position.z }, '+1 Raw Meat', 'heal', 0.8); }
+	const wChance = e.type === 'boss' ? 1 : e.T.wdrop ?? 0.22;
 	if (Math.random() < wChance) {
-		const id = e.type === 'boss' ? 'warblade' : e.type === 'brute' && Math.random() < 0.5 ? 'cleaver' : e.type === 'gunner' && Math.random() < 0.4 ? 'spear' : randomWeaponFor(Math.min(2, e.tier), biomeAt(e.root.position.x, e.root.position.z).biome.id);
+		const id = e.type === 'boss' ? 'warblade' : e.type === 'bruiser' && Math.random() < 0.5 ? 'cleaver' : e.type === 'archer' && Math.random() < 0.4 ? 'spear' : randomWeaponFor(Math.min(2, e.tier), biomeAt(e.root.position.x, e.root.position.z).biome.id);
 		spawnGroundWeapon(id, e.root.position.x + rand(-1, 1), e.root.position.z + rand(-1, 1), undefined, 180);
 	}
-	particles.emit({ x: e.root.position.x, y: e.y + 1, z: e.root.position.z }, { count: 30, color: e.type === 'brute' ? 0xff5a00 : 0xff3322, speed: 5, life: 0.8, size: 0.5, up: 2 });
+	particles.emit({ x: e.root.position.x, y: e.y + 1, z: e.root.position.z }, { count: 30, color: e.type === 'bruiser' ? 0xff5a00 : 0xff3322, speed: 5, life: 0.8, size: 0.5, up: 2 });
 	if (e.bar) { e.bar.remove(); e.bar = null; }
 	if (e.camp) checkCamp(e.camp);
 	if (e.type === 'boss') onBossDefeated();
@@ -3103,7 +3100,7 @@ function updateEnemy(e, dt) {
 	e.root.visible = dist < 170;
 	e.cd -= dt; e.stagger -= dt; e.flash -= dt;
 	updateElements(e, dt); if (e.dead) return;
-	flashMats(e.mats, e.flash > 0 ? 0xffffff : e.frozenT > 0 ? 0x55bbff : e.action === 'windup' ? 0xff2200 : null);
+	flashMats(e.mats, e.flash > 0 ? 0xffffff : e.frozenT > 0 ? 0x55bbff : e.action === 'windup' && !e.T.weapon ? 0xff2200 : null); // armed Rotlings warn with a glint instead
 
 	// physics
 	const kd = Math.exp(-6 * dt); e.kx *= kd; e.kz *= kd;
@@ -3122,58 +3119,11 @@ function updateEnemy(e, dt) {
 		else custom = e.T.ai(e, dt, dx, dz, dist, mvx, mvz);
 	}
 	if (custom) ({ mvx, mvz, face, anim, ts } = custom);
-	else if (e.type === 'boss' && e.aggro) ({ mvx, mvz, face, anim, ts } = bossAI(e, dt, dx, dz, dist, mvx, mvz));
-	else if (e.type === 'colossus' && e.aggro && !(e.frozenT > 0)) ({ mvx, mvz, face, anim, ts } = colossusAI(e, dt, dx, dz, dist, mvx, mvz));
 	else if (e.aggro && e.stagger > 0) { anim = 'idle'; }
 	else if (e.aggro) {
 		const nx = dx / (dist || 1), nz = dz / (dist || 1);
 		face = Math.atan2(dx, dz);
-		if (e.type === 'gunner') {
-			if (e.action === 'aim') {
-				e.t -= dt; anim = 'idle_gun_pointing';
-				const hand = { x: pos.x + Math.sin(e.yaw) * 0.6, y: e.y + 1.35, z: pos.z + Math.cos(e.yaw) * 0.6 };
-				particles.emit(hand, { count: 1, color: 0xff5522, speed: 0.5, life: 0.25, size: 0.4 + (0.6 - e.t) });
-				if (e.t <= 0) {
-					const lead = Math.min(0.6, dist / 24);
-					const tx = P.pos.x + P.vx * lead, tz = P.pos.z + P.vz * lead, ty = P.pos.y + 0.8;
-					const dir = new THREE.Vector3(tx - hand.x, ty - hand.y, tz - hand.z).normalize();
-					fireProjectile(new THREE.Vector3(hand.x, hand.y, hand.z), dir, 22 + e.tier * 2, 'enemy', e.dmg, { r: 0.25, color: 0xff5522 });
-					sfx.shoot(dist);
-					e.burst = (e.burst ?? (e.tier >= 2 ? 1 : 0));
-					if (e.burst > 0) { e.burst--; e.action = 'aim'; e.t = 0.25; }
-					else { e.action = null; e.burst = undefined; e.cd = rand(1.6, 2.8) - e.tier * 0.15; }
-				}
-			} else {
-				if (dist > 22) { mvx += nx * e.T.run; mvz += nz * e.T.run; anim = 'run'; }
-				else if (dist < 8) { mvx -= nx * e.T.walk; mvz -= nz * e.T.walk; anim = 'walk'; ts = -1; }
-				else {
-					if (Math.random() < dt * 0.4) e.strafe *= -1;
-					mvx += -nz * e.strafe * e.T.walk; mvz += nx * e.strafe * e.T.walk; anim = 'walk';
-				}
-				if (e.cd <= 0 && dist < 34) { e.action = 'aim'; e.t = 0.6; }
-			}
-		} else if (e.type === 'brute') {
-			if (e.action === 'windup') {
-				e.t -= dt; anim = 'idle';
-				e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, -0.35, 1 - Math.exp(-10 * dt));
-				if (e.t <= 0) { e.action = 'lunge'; e.t = 0.32; e.lunge = { x: nx, z: nz }; e.hitDone = false; face = null; }
-			} else if (e.action === 'lunge') {
-				e.t -= dt; anim = 'run'; ts = 2; face = Math.atan2(e.lunge.x, e.lunge.z);
-				mvx += e.lunge.x * 15; mvz += e.lunge.z * 15;
-				e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, 0.45, 1 - Math.exp(-14 * dt));
-				dust.emit({ x: pos.x, y: e.y + 0.2, z: pos.z }, { count: 1, color: 0x8a7a60, size: 0.8, life: 0.5, alpha: 0.5 });
-				if (P.perfectT > 0 && dist < 3.4 + e.T.radius) triggerFlurry();
-				if (!e.hitDone && dist < 1.9 + e.T.radius && Math.abs(P.pos.y - e.y) < 2) { e.hitDone = true; hurtPlayer(e.dmg, pos.x, pos.z, 12); }
-				if (e.t <= 0) { e.action = 'recover'; e.t = 0.7; }
-			} else if (e.action === 'recover') {
-				e.t -= dt; anim = 'idle'; face = null;
-				if (e.t <= 0) e.action = null;
-			} else {
-				if (dist > 2.4) { mvx += nx * e.T.run * (1 + e.tier * 0.05); mvz += nz * e.T.run * (1 + e.tier * 0.05); anim = 'run'; }
-				if (dist < 3.6 && e.cd <= 0) { e.action = 'windup'; e.t = Math.max(0.3, 0.55 - e.tier * 0.06); e.cd = rand(1.2, 2.0); }
-			}
-			if (e.action !== 'windup' && e.action !== 'lunge') e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, 0, 1 - Math.exp(-8 * dt));
-		}
+		if (dist > 2.4) { mvx += nx * e.T.run; mvz += nz * e.T.run; anim = 'run'; }
 	} else {
 		// idle / wandering / returning
 		e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, 0, 1 - Math.exp(-8 * dt));
@@ -3206,72 +3156,6 @@ function updateEnemy(e, dt) {
 function inSafeVillage(p) { for (const v of VILLAGES) if (Math.hypot(p.x - v.x, p.z - v.z) < v.r * 0.7) return true; return false; }
 
 // ---- boss
-function bossAI(e, dt, dx, dz, dist, mvx, mvz) {
-	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1);
-	let face = Math.atan2(dx, dz), anim = 'idle', ts = 1;
-	const phase2 = e.hp < e.maxHp * 0.5;
-	if (!e.action) {
-		if (dist > 9) { mvx += nx * e.T.walk * (phase2 ? 1.4 : 1); mvz += nz * e.T.walk * (phase2 ? 1.4 : 1); anim = 'walk'; ts = 0.8; }
-		if ((e.summoned === 0 && e.hp < e.maxHp * 0.6) || (e.summoned === 1 && e.hp < e.maxHp * 0.3)) {
-			e.summoned++; e.action = 'summon'; e.t = 1.2;
-		} else if (e.cd <= 0) {
-			const r = Math.random();
-			if (dist < 12 && r < 0.45) { e.action = 'slam'; e.t = 0.9; }
-			else if (r < 0.75) { e.action = 'volley'; e.t = 0.5; e.waves = phase2 ? 4 : 3; }
-			else { e.action = 'charge'; e.t = 0.7; e.charge = null; }
-		}
-	} else if (e.action === 'volley') {
-		e.t -= dt; anim = 'idle';
-		const hand = { x: pos.x + Math.sin(e.yaw) * 1.6, y: e.y + 3.2, z: pos.z + Math.cos(e.yaw) * 1.6 };
-		particles.emit(hand, { count: 2, color: 0xff2266, speed: 1, life: 0.3, size: 1.2 });
-		if (e.t <= 0) {
-			const n = phase2 ? 9 : 7, spread = 0.9;
-			for (let i = 0; i < n; i++) {
-				const a = face + (i / (n - 1) - 0.5) * spread;
-				const dir = new THREE.Vector3(Math.sin(a), (P.pos.y + 1 - hand.y) / Math.max(4, dist), Math.cos(a)).normalize();
-				fireProjectile(new THREE.Vector3(hand.x, hand.y, hand.z), dir, 19, 'enemy', e.dmg * 0.7, { r: 0.4, color: 0xff2266 });
-			}
-			sfx.shoot(dist); e.waves--;
-			if (e.waves > 0) e.t = 0.55; else { e.action = null; e.cd = rand(1.2, 2.2); }
-		}
-	} else if (e.action === 'slam') {
-		e.t -= dt; face = null;
-		if (e.t > 0.35) { e.pivot.scale.y = THREE.MathUtils.lerp(e.pivot.scale.y, 0.82, 1 - Math.exp(-10 * dt)); e.pivot.position.y = 0; }
-		else if (e.t > 0) { e.pivot.scale.y = 1.08; e.pivot.position.y = Math.sin((0.35 - e.t) / 0.35 * Math.PI) * 3; }
-		else {
-			e.pivot.scale.y = 1; e.pivot.position.y = 0;
-			addShockwave(pos.x, e.y + 0.2, pos.z, { max: 30, speed: 13, owner: 'enemy', dmg: e.dmg * 1.3, color: 0xff5a1a });
-			if (phase2) setTimeout(() => !e.dead && addShockwave(e.root.position.x, e.y + 0.2, e.root.position.z, { max: 30, speed: 13, owner: 'enemy', dmg: e.dmg * 1.3, color: 0xff5a1a }), 600);
-			dust.ring({ x: pos.x, y: e.y + 0.4, z: pos.z }, 2, { count: 60, color: 0x7a6a50, size: 1.6, life: 1, out: 14, alpha: 0.7 });
-			sfx.boom(dist); shake = Math.max(shake, 0.8 * Math.max(0.2, 1 - dist / 50));
-			e.action = null; e.cd = rand(1.5, 2.5);
-		}
-	} else if (e.action === 'charge') {
-		e.t -= dt;
-		if (!e.charge) { anim = 'idle'; if (e.t <= 0) { e.charge = { x: nx, z: nz }; e.t = 1.3; e.hitDone = false; } }
-		else {
-			face = Math.atan2(e.charge.x, e.charge.z); anim = 'run'; ts = 1.4;
-			mvx += e.charge.x * 17; mvz += e.charge.z * 17;
-			dust.emit({ x: pos.x, y: e.y + 0.3, z: pos.z }, { count: 2, color: 0x7a6a50, size: 1.4, life: 0.7, alpha: 0.6 });
-			if (!e.hitDone && dist < 2.6 + e.T.radius) { e.hitDone = true; hurtPlayer(e.dmg * 1.4, pos.x, pos.z, 22); P.vy = 7; P.onGround = false; }
-			if (e.t <= 0) { e.action = null; e.cd = rand(1, 2); }
-		}
-	} else if (e.action === 'summon') {
-		e.t -= dt; anim = 'idle';
-		particles.emit({ x: pos.x, y: e.y + 2, z: pos.z }, { count: 4, color: 0xff3300, speed: 6, life: 0.6, size: 0.8 });
-		if (e.t <= 0) {
-			for (let i = 0; i < 3; i++) {
-				const a = i / 3 * TAU, sx = pos.x + Math.sin(a) * 6, sz = pos.z + Math.cos(a) * 6;
-				const m = spawnEnemy('brute', sx, sz, { tier: 3, camp: fortressCamp });
-				m.aggro = true; m.state = 'fight';
-				particles.emit({ x: sx, y: getHeight(sx, sz) + 1, z: sz }, { count: 40, color: 0xff5500, speed: 6, life: 0.8, size: 0.7 });
-			}
-			banner('', 'Vex calls for reinforcements!', 2);
-			e.action = null; e.cd = 1.5;
-		}
-	}
-	return { mvx, mvz, face, anim, ts };
-}
 function onBossDefeated() {
 	bossDefeated = true;
 	$('bossbar').classList.add('hidden');
@@ -3294,7 +3178,7 @@ function populateCamps(clearedIds) {
 		const ng = 2 + Math.floor(c.tier / 2) + (c.tier >= 2 ? 1 : 0), nb = 2 + Math.floor((c.tier + 1) / 2);
 		for (let i = 0; i < ng + nb; i++) {
 			const a = Math.random() * TAU, r = 4 + Math.random() * 12;
-			spawnEnemy(i < ng ? 'gunner' : 'brute', c.x + Math.sin(a) * r, c.z + Math.cos(a) * r, { tier: c.tier, camp: c });
+			spawnEnemy(i < ng ? 'archer' : 'bruiser', c.x + Math.sin(a) * r, c.z + Math.cos(a) * r, { tier: c.tier, camp: c });
 		}
 	}
 	if (!bossDefeated) {
@@ -3303,7 +3187,7 @@ function populateCamps(clearedIds) {
 		boss.yaw = ga;
 		for (let i = 0; i < 6; i++) {
 			const a = ga + (i - 2.5) * 0.35, r = 14 + (i % 2) * 8;
-			spawnEnemy(i % 2 ? 'brute' : 'gunner', f.x + Math.sin(a) * r, f.z + Math.cos(a) * r, { tier: 3, camp: fortressCamp });
+			spawnEnemy(i % 2 ? 'bruiser' : 'archer', f.x + Math.sin(a) * r, f.z + Math.cos(a) * r, { tier: 3, camp: fortressCamp });
 		}
 	} else { FORTRESS.bannerMat.color.setHex(0x3d7ac9); FORTRESS.bannerMat.emissive.setHex(0); }
 }
@@ -3341,7 +3225,7 @@ function updatePatrols(dt) {
 		const tier = Math.min(3, Math.floor(Math.hypot(x - VILLAGES[0].x, z - VILLAGES[0].z) / 140));
 		if (kind === 'ghoul') { for (let i = 0; i < 4; i++) spawnEnemy('ghoul', x + rand(-5, 5), z + rand(-5, 5), { tier, patrol: true, burrow: true }); }
 		else if (kind === 'bat') { for (let i = 0; i < 4; i++) spawnEnemy('bat', x + rand(-3, 3), z + rand(-3, 3), { tier, patrol: true }); }
-		else { const n = isNight ? 3 : 2; for (let i = 0; i < n; i++) spawnEnemy(i === 0 ? 'brute' : Math.random() < 0.6 ? 'gunner' : 'brute', x + rand(-4, 4), z + rand(-4, 4), { tier, patrol: true }); }
+		else { const n = isNight ? 3 : 2; for (let i = 0; i < n; i++) spawnEnemy(i === 0 ? 'bruiser' : Math.random() < 0.6 ? 'archer' : 'bruiser', x + rand(-4, 4), z + rand(-4, 4), { tier, patrol: true }); }
 		break;
 	}
 }
@@ -3351,19 +3235,30 @@ const projectiles = [];
 const projGeo = new THREE.SphereGeometry(1, 12, 8);
 const rockProjGeo = new THREE.IcosahedronGeometry(1, 0), rockProjMat = new THREE.MeshStandardMaterial({ color: 0x6a645a, roughness: 0.95, flatShading: true });
 const projMats = {};
-function fireProjectile(origin, dir, speed, owner, dmg, { r = 0.3, color = 0xff5522, aoe = 0, grav = 0, splash = 0, rock = false } = {}) {
+// an arrow: a shaft, a bone head and pale fletching, pointing down +z
+const arrowGeo = (() => {
+	const shaft = new THREE.CylinderGeometry(0.018, 0.018, 0.85, 5).rotateX(Math.PI / 2);
+	const head = new THREE.ConeGeometry(0.045, 0.14, 4).rotateX(Math.PI / 2).translate(0, 0, 0.48);
+	const f1 = new THREE.BoxGeometry(0.005, 0.09, 0.18).translate(0, 0, -0.36), f2 = new THREE.BoxGeometry(0.09, 0.005, 0.18).translate(0, 0, -0.36);
+	return mergeGeometries([shaft, head, f1, f2].map(g => g.index ? g.toNonIndexed() : g));
+})();
+const arrowMat = new THREE.MeshStandardMaterial({ color: 0xd8ccae, roughness: 0.8, flatShading: true });
+const stuckArrows = [];
+const _zAxis = new THREE.Vector3(0, 0, 1), _arrowDir = new THREE.Vector3();
+function fireProjectile(origin, dir, speed, owner, dmg, { r = 0.3, color = 0xff5522, aoe = 0, grav = 0, splash = 0, rock = false, arrow = false } = {}) {
 	const mat = projMats[color] || (projMats[color] = new THREE.MeshBasicMaterial({ color, toneMapped: false }));
 	const mesh = new THREE.Mesh(projGeo, mat); mesh.scale.setScalar(r); mesh.position.copy(origin);
 	scene.add(mesh);
 	if (rock) { mesh.geometry = rockProjGeo; mesh.material = rockProjMat; mesh.castShadow = true; mesh.userData.spin = new THREE.Vector3(rand(-6, 6), rand(-6, 6), rand(-6, 6)); }
-	projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), owner, dmg, life: 3.5, r, color, aoe, grav, splash, rock });
+	if (arrow) { mesh.geometry = arrowGeo; mesh.material = arrowMat; mesh.scale.setScalar(1); mesh.castShadow = true; }
+	projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), owner, dmg, life: 3.5, r, color, aoe, grav, splash, rock, arrow });
 }
 function explode(pr) {
 	const p = pr.mesh.position;
 	if (pr.owner === 'player' && !pr.aoe && pr.direct) { // a deflected shot: a direct hit hurts, and stuns monsters with a weak point
 		const e = pr.direct, dx = e.root.position.x - p.x, dz = e.root.position.z - p.z, d = Math.hypot(dx, dz) || 1;
 		damageEnemy(e, pr.dmg, dx / d, dz / d, 8, 2);
-		if (pr.deflected && !e.dead && (e.type === 'octo' || e.type === 'warden') && e.action !== 'stuck') {
+		if (pr.deflected && !e.dead && (e.type === 'octo' || e.T.proc === 'warden') && e.action !== 'stuck') {
 			e.action = e.type === 'octo' ? 'stunned' : 'stuck'; e.t = e.type === 'octo' ? 3.2 : 2.6; e.weak = true;
 			ftext.add({ x: e.root.position.x, y: e.y + e.T.height, z: e.root.position.z }, 'STUNNED!', 'crit', 1.2);
 		}
@@ -3389,6 +3284,7 @@ function updateProjectiles(dt) {
 		if (pr.grav) pr.vel.y -= pr.grav * dt;
 		p.addScaledVector(pr.vel, dt); pr.life -= dt;
 		if (pr.rock) { const w = pr.mesh.userData.spin; pr.mesh.rotation.x += w.x * dt; pr.mesh.rotation.y += w.y * dt; pr.mesh.rotation.z += w.z * dt; if (Math.random() < 0.4) dust.emit(p, { count: 1, color: 0x8a7a60, size: pr.r * 1.2, life: 0.4, alpha: 0.4 }); }
+		else if (pr.arrow) pr.mesh.quaternion.setFromUnitVectors(_zAxis, _arrowDir.copy(pr.vel).normalize()); // arrows point along their flight
 		else particles.emit(p, { count: 1, color: pr.color, speed: 0.3, life: 0.25, size: pr.r * 1.7 });
 		let hit = false;
 		if (pr.owner === 'enemy') {
@@ -3396,7 +3292,7 @@ function updateProjectiles(dt) {
 			if (P.perfectT > 0 && dx * dx + dz * dz < 2.2 * 2.2 && Math.abs(dy) < 2) triggerFlurry();
 			if (!P.dead && dx * dx + dz * dz + dy * dy * 0.5 < (0.75 + pr.r) ** 2) {
 				hit = true;
-				if (P.iframes > 0 && (P.dashT > 0 || P.hop)) { hit = false; if (P.perfectT > 0) triggerFlurry(); } else { pr.hitPlayer = true; hurtPlayer(pr.dmg, p.x - pr.vel.x, p.z - pr.vel.z, pr.rock ? 10 : 5, { fire: !pr.rock }); }
+				if (P.iframes > 0 && (P.dashT > 0 || P.hop)) { hit = false; if (P.perfectT > 0) triggerFlurry(); } else { pr.hitPlayer = true; hurtPlayer(pr.dmg, p.x - pr.vel.x, p.z - pr.vel.z, pr.rock ? 10 : 5, { fire: !pr.rock && !pr.arrow }); }
 			}
 		} else {
 			for (const e of enemies) {
@@ -3408,10 +3304,16 @@ function updateProjectiles(dt) {
 		}
 		if (!hit && p.y < getHeight(p.x, p.z)) hit = true;
 		if (hit || pr.life <= 0) {
+			if (pr.arrow) { // arrows don't burst: they stick in the ground for a while, or vanish on a hit
+				if (hit && !pr.hitPlayer && !pr.direct) { stuckArrows.push({ mesh: pr.mesh, t: 8 }); dust.emit(p, { count: 3, color: 0x8a7a60, size: 0.3, life: 0.4, alpha: 0.5 }); }
+				else { if (hit && pr.direct) explode(pr); scene.remove(pr.mesh); }
+				projectiles.splice(i, 1); continue;
+			}
 			if (hit) explode(pr);
 			scene.remove(pr.mesh); projectiles.splice(i, 1);
 		}
 	}
+	for (let i = stuckArrows.length - 1; i >= 0; i--) if ((stuckArrows[i].t -= dt) <= 0) { scene.remove(stuckArrows[i].mesh); stuckArrows.splice(i, 1); }
 }
 
 const shockwaves = [];
@@ -3668,7 +3570,7 @@ function keeperDialog(n) {
 function spawnHusks() {
 	if (TUT.foes.some(e => !e.dead)) return;
 	TUT.foes = [[-3, 2], [4, -2]].map(([dx, dz]) => {
-		const e = spawnEnemy('brute', SPOT.spar.x + dx, SPOT.spar.z + dz, { tier: 0 });
+		const e = spawnEnemy('bruiser', SPOT.spar.x + dx, SPOT.spar.z + dz, { tier: 0 });
 		e.name = 'Training Husk'; e.hp = e.maxHp = 34; e.dmg *= 0.45; e.level = 1;
 		for (const m of e.mats) if (m.color && !/joint/i.test(m.name)) m.color.setHex(0x6a6258);
 		return e;
