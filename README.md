@@ -123,7 +123,14 @@ Touch controls switch on by themselves on touch screens (add `?touch` to the URL
 - 3 mountain-top shrines that give permanent damage buffs. There are also treasure chests, gold,
   XP and levels, and a merchant who sells upgrades.
 - A minimap, world map, quest tracker and objective beacon.
-- Hit-stop, screen shake, particles and synthesized Web Audio sound effects.
+- Hit-stop, screen shake and particles.
+- Sound made entirely in the browser (js/audio.js, no audio files). An adaptive score plays sparse
+  piano or flute phrases with long rests while you explore, with a different tune for each biome. There
+  is a village waltz, night bells, drums and strings when you fight, a heavier boss theme, and music
+  for caves and shrines. The golem hero chirps, Rotlings yelp and jabber, and golemfolk babble when they
+  talk. Hits sound different for each weapon type. The ambience follows the biome, the time of day and
+  where you are: birds, crickets, frogs, wind, shore water and fire crackle. Music and sound volumes
+  are in the pause menu.
 - Autosave to localStorage. Drinking from a village well heals you, saves the game and sets your
   respawn point.
 

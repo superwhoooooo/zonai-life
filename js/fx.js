@@ -1,4 +1,4 @@
-// Particles, procedural sound effects and floating combat text.
+// Particles and floating combat text. (Sound lives in audio.js.)
 import * as THREE from 'three';
 
 export class Particles {
@@ -65,75 +65,6 @@ export class Particles {
 		}
 		this.geo.attributes.position.needsUpdate = true; this.geo.attributes.col.needsUpdate = true; this.geo.attributes.size.needsUpdate = true;
 	}
-}
-
-export class Sfx {
-	constructor() { this.ctx = null; this.vol = 0.5; }
-	init() {
-		if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
-		const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-		this.ctx = new AC();
-		this.master = this.ctx.createGain(); this.master.gain.value = this.vol; this.master.connect(this.ctx.destination);
-		const len = this.ctx.sampleRate * 1.5, buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate), d = buf.getChannelData(0);
-		for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-		this.noiseBuf = buf;
-		// ambient wind
-		const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-		const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 380;
-		const g = this.ctx.createGain(); g.gain.value = 0.05;
-		const lfo = this.ctx.createOscillator(), lg = this.ctx.createGain(); lfo.frequency.value = 0.08; lg.gain.value = 160; lfo.connect(lg); lg.connect(f.frequency); lfo.start();
-		src.connect(f); f.connect(g); g.connect(this.master); src.start();
-	}
-	tone(freq, dur, type = 'sine', vol = 0.3, slide = null, delay = 0) {
-		if (!this.ctx) return;
-		const t = this.ctx.currentTime + delay, o = this.ctx.createOscillator(), g = this.ctx.createGain();
-		o.type = type; o.frequency.setValueAtTime(freq, t);
-		if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
-		g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-		o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
-	}
-	noise(dur, vol = 0.3, freq = 1000, type = 'lowpass', q = 1, delay = 0, sweep = null) {
-		if (!this.ctx) return;
-		const t = this.ctx.currentTime + delay, s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
-		s.buffer = this.noiseBuf; s.loop = true; f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
-		if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t + dur);
-		g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-		s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random()); s.stop(t + dur + 0.05);
-	}
-	att(d) { return Math.max(0, 1 - d / 60); }
-	whoosh() { this.noise(0.16, 0.18, 1200, 'bandpass', 1.5, 0, 3500); }
-	hit(k = 1) { this.noise(0.12, 0.5 * k, 1400, 'lowpass'); this.tone(140, 0.14, 'sine', 0.5 * k, 50); }
-	crit() { this.hit(1.3); this.tone(520, 0.12, 'square', 0.08, 260); }
-	shoot(d = 0) { const a = this.att(d); if (a <= 0) return; this.tone(980, 0.2, 'sawtooth', 0.09 * a, 180); }
-	blast() { this.tone(300, 0.35, 'sawtooth', 0.15, 1400); this.noise(0.3, 0.2, 3000, 'bandpass', 2); }
-	boom(d = 0) { const a = Math.max(0.15, this.att(d)); this.noise(0.7, 0.6 * a, 600, 'lowpass', 1, 0, 80); this.tone(70, 0.5, 'sine', 0.6 * a, 28); }
-	hurt() { this.tone(220, 0.22, 'square', 0.12, 90); this.noise(0.15, 0.3, 800); }
-	coin() { this.tone(988, 0.07, 'square', 0.07); this.tone(1319, 0.22, 'square', 0.07, null, 0.07); }
-	jump() { this.tone(260, 0.18, 'triangle', 0.15, 520); }
-	dash() { this.noise(0.25, 0.25, 600, 'bandpass', 1, 0, 4000); }
-	potion() { [523, 659, 784].forEach((f, i) => this.tone(f, 0.25, 'sine', 0.15, null, i * 0.07)); }
-	levelUp() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.18, null, i * 0.09)); }
-	chest() { [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.3, 'sine', 0.15, null, i * 0.06)); }
-	shrine() { [261, 392, 523, 784, 1047, 1568].forEach((f, i) => this.tone(f, 1.2, 'sine', 0.1, null, i * 0.12)); }
-	die() { this.tone(300, 0.9, 'sawtooth', 0.15, 40); }
-	enemyDie(d) { const a = this.att(d); if (a > 0) this.tone(180, 0.4, 'square', 0.08 * a, 45); }
-	neigh() { this.tone(700, 0.5, 'sawtooth', 0.06, 400); this.tone(900, 0.4, 'sawtooth', 0.04, 600, 0.1); }
-	victory() { [392, 523, 659, 784, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.45, 'triangle', 0.18, null, i * 0.15)); }
-	uhOn() { this.tone(440, 0.25, 'sine', 0.08, 880); this.tone(660, 0.3, 'triangle', 0.05, 1320, 0.05); }
-	uhOff() { this.tone(700, 0.2, 'sine', 0.06, 300); }
-	uhGrab() { this.tone(330, 0.35, 'sawtooth', 0.05, 660); this.tone(990, 0.25, 'sine', 0.06, 1480, 0.04); this.noise(0.25, 0.08, 2400, 'bandpass', 3, 0, 900); }
-	uhDrop() { this.tone(660, 0.25, 'sine', 0.06, 260); }
-	uhGlue() { this.noise(0.2, 0.15, 900, 'bandpass', 4); this.tone(520, 0.2, 'sine', 0.08, 1040); this.tone(1040, 0.3, 'triangle', 0.06, null, 0.08); }
-	roar(d = 0) { const a = Math.max(0.2, 1 - d / 90); this.tone(95, 1.6, 'sawtooth', 0.22 * a, 55); this.tone(142, 1.4, 'sawtooth', 0.12 * a, 70, 0.05); this.noise(1.5, 0.45 * a, 420, 'lowpass', 2, 0, 160); }
-	rumble(d = 0) { const a = Math.max(0.2, 1 - d / 80); this.noise(1.2, 0.5 * a, 180, 'lowpass', 1, 0, 60); this.tone(42, 1.1, 'sine', 0.5 * a, 30); }
-	screech(d = 0) { const a = this.att(d); if (a <= 0) return; this.tone(2400, 0.22, 'sawtooth', 0.05 * a, 1500); this.tone(3100, 0.18, 'square', 0.025 * a, 2000, 0.03); }
-	hiss(d = 0) { const a = this.att(d); if (a <= 0) return; this.noise(0.45, 0.22 * a, 3200, 'highpass', 0.7); this.tone(180, 0.3, 'sawtooth', 0.06 * a, 120); }
-	splash(d = 0) { const a = this.att(d); if (a <= 0) return; this.noise(0.6, 0.4 * a, 900, 'lowpass', 0.7, 0, 300); this.noise(0.35, 0.15 * a, 4000, 'highpass', 0.5); }
-	spit(d = 0) { const a = Math.max(0.1, this.att(d)); this.noise(0.18, 0.4 * a, 500, 'lowpass', 2); this.tone(120, 0.2, 'square', 0.12 * a, 60); }
-	glint() { this.tone(2600, 0.12, 'sine', 0.05, 3400); }
-	uhTurn() { this.tone(880, 0.08, 'triangle', 0.05, 1100); }
-	thud(k = 1, d = 0) { const a = Math.max(0, 1 - d / 50) * Math.min(1, k); if (a <= 0.02) return; this.noise(0.18, 0.35 * a, 380, 'lowpass'); this.tone(90, 0.16, 'sine', 0.35 * a, 45); }
-	bird() { if (!this.ctx) return; const f = 2200 + Math.random() * 1500; this.tone(f, 0.08, 'sine', 0.025, f * 1.3); this.tone(f * 1.1, 0.08, 'sine', 0.025, f * 0.9, 0.12); }
 }
 
 export class FloatText {

@@ -13,7 +13,8 @@ import {
 	VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, TOWERS, CAVES, fires, MATS, WORLD_SIZE, HALF, BIOMES, biomeWeights, biomeAt, setNightGlow,
 	PLATEAU, PLATEAU_BITS, inPlateau, cragTop, WARDEN, TERRAIN,
 } from './world.js';
-import { Particles, Sfx, FloatText } from './fx.js';
+import { Particles, FloatText } from './fx.js';
+import { Sfx } from './audio.js';
 import { Ultrahand } from './ultrahand.js';
 import { Cues } from './cues.js';
 import { CREATURES, startCrumble, updateCrumble, rotlingHold, goblinClub, goblinBowMesh } from './creatures.js';
@@ -335,7 +336,7 @@ function updateCulling(dt) {
 const keys = {};
 let running = false, paused = false, dialogOpen = false, mapOpen = false, locked = false;
 let clock = 0, dayTime = 0.3, dayCount = 1, isNight = false, dayF = 1;
-let hitStop = 0, shake = 0, patrolTimer = 8, lightTimer = 0, saveTimer = 30, birdSfxT = 3;
+let hitStop = 0, shake = 0, patrolTimer = 8, lightTimer = 0, saveTimer = 30;
 let bossDefeated = false, boss = null;
 const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3();
 const save = loadSave();
@@ -391,10 +392,11 @@ function openDialog(title, text, options) {
 	const d = $('dialog'); d.classList.remove('hidden');
 	d.querySelector('h3').textContent = title; d.querySelector('p').innerHTML = text;
 	const o = d.querySelector('.opts'); o.innerHTML = '';
+	if (title !== 'Cooking Pot' && title !== 'Bag') sfx.babble(title.split(' · ')[0], 5 + Math.min(9, Math.round(text.length / 45))); // golemfolk chime as they talk
 	options.forEach((opt, i) => {
 		const b = document.createElement('button'); b.className = opt.alt ? 'alt' : '';
 		b.innerHTML = `<span class="kbd">${i + 1}</span>${opt.label}`; b.disabled = !!opt.disabled;
-		b.onclick = () => { sfx.init(); opt.action(); };
+		b.onclick = () => { sfx.init(); sfx.ui('select'); opt.action(); };
 		o.appendChild(b);
 	});
 	dialogOptions = options;
@@ -1032,7 +1034,7 @@ function updatePlayer(dt) {
 		if (!P.exhausted) {
 			const cl = effectCount('climb');
 			P.climbing = true; speed = 3.6 * (1 + 0.2 * cl); P.stamina -= 13 * dt * (P.buffs.endure > 0 ? 0.5 : 1) * (1 - 0.18 * cl); P.staminaDelay = 0.8;
-			if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; cues.bubble('😮‍💨', true); sfx.hurt(); }
+			if (P.stamina <= 0) { P.stamina = 0; P.exhausted = true; cues.bubble('😮‍💨', true); sfx.voice('huff'); }
 			hint('climb', '🧗 Steep slopes are climbable, but climbing drains <b>stamina</b>. Press <span class="kbd">Space</span> to leap upward.');
 		}
 	}
@@ -1164,6 +1166,7 @@ function onLand(impact = 0) {
 	if (P.gliding) closeGlider();
 	if (impact > 24) { hurtPlayer((impact - 22) * 3.5, P.pos.x, P.pos.z, 0, { pure: true }); cues.bubble(P.hasGlider ? '🪂' : '🦴', true); }
 	dust.emit({ x: P.pos.x, y: P.pos.y + 0.1, z: P.pos.z }, { count: 8, color: 0x9a8a70, speed: 3, life: 0.6, size: 0.7, flat: true, alpha: 0.6 });
+	if (impact > 6) { sfx.thud(Math.min(1, impact / 20)); if (impact > 12 && impact <= 24) sfx.voice('land'); }
 }
 
 function jump() {
@@ -1224,7 +1227,7 @@ function startAttack() {
 		if (d > 1.9 + (w ? w.reach * 0.6 : 0) + A.target.T.radius) { const l = Math.min(9, (d - 1.5) * 5); P.vx += dx / d * l; P.vz += dz / d * l; }
 	}
 	P.anim.play('punch', { once: true, fade: 0.05, ts: P.anim.dur('punch') / A.dur * 0.9, force: true });
-	sfx.whoosh();
+	sfx.swing(w && w.kind, A.combo);
 }
 function attackPressed() {
 	if (P.dead || dialogOpen) return;
@@ -1252,7 +1255,7 @@ function mountedSwing() {
 		if (w.element) applyElement(e, w.element);
 		hits++;
 	}
-	if (hits) { wearWeapon(); hitStop = 0.06; shake = Math.max(shake, 0.2); sfx.hit(1.1); }
+	if (hits) { wearWeapon(); hitStop = 0.06; shake = Math.max(shake, 0.2); sfx.hit(1.1, w.kind); }
 }
 function punchHit() {
 	const A = P.attack, p = P.pos;
@@ -1291,7 +1294,7 @@ function punchHit() {
 	if (hits) {
 		wearWeapon();
 		hitStop = A.combo === 2 ? 0.11 : 0.055; shake = Math.max(shake, A.combo === 2 ? 0.35 : 0.15);
-		sfx.hit(A.combo === 2 ? 1.3 : 1);
+		sfx.hit(A.combo === 2 ? 1.3 : 1, w ? w.kind : null);
 	}
 }
 
@@ -1325,14 +1328,14 @@ function hurtPlayer(dmg, fromX, fromZ, knock = 6, opts = {}) {
 		if ((fx * Math.sin(P.yaw) + fz * Math.cos(P.yaw)) / fl > 0.25) {
 			const at = { x: P.pos.x + Math.sin(P.yaw) * 0.6, y: P.pos.y + 0.9, z: P.pos.z + Math.cos(P.yaw) * 0.6 };
 			if (clock - P.guardT0 < 0.28) {
-				particles.ring(at, 0.4, { count: 36, color: 0xfff0b0, size: 0.45, life: 0.45, out: 7 }); sfx.crit(); hitStop = 0.1; shake = Math.max(shake, 0.25);
+				particles.ring(at, 0.4, { count: 36, color: 0xfff0b0, size: 0.45, life: 0.45, out: 7 }); sfx.block(true); hitStop = 0.1; shake = Math.max(shake, 0.25);
 				particles.emit(at, { count: 22, color: 0xffe9a0, speed: 6, life: 0.4, size: 0.35 });
 				for (const e of enemies) { if (e.dead || e.T.heavy) continue; const dx = e.root.position.x - P.pos.x, dz = e.root.position.z - P.pos.z, d = Math.hypot(dx, dz); if (d < 4 + e.T.radius) { e.stagger = 1.1; e.action = null; e.kx += dx / (d || 1) * 9; e.kz += dz / (d || 1) * 9; } }
 				P.iframes = 0.3; return;
 			}
 			const pre = Math.round(dmg);
 			dmg = Math.max(0, dmg - sh.guard) * 0.25; // the shield takes the blow; only a little gets through if it's too weak
-			particles.emit(at, { count: 12, color: 0xfff4d0, speed: 4, life: 0.3, size: 0.25 }); sfx.thud(0.8, 0);
+			particles.emit(at, { count: 12, color: 0xfff4d0, speed: 4, life: 0.3, size: 0.25 }); sfx.block(false);
 			if (!P.mounted) { P.kx -= fx / fl * knock * 0.35; P.kz -= fz / fl * knock * 0.35; }
 			P.iframes = 0.25; wearGear('shield', Math.max(1, Math.round(pre / 8)));
 			if (dmg < 1) { particles.ring(at, 0.25, { count: 16, color: 0xcfe0ff, size: 0.25, life: 0.3, out: 3 }); return; }
@@ -1353,6 +1356,10 @@ function hurtPlayer(dmg, fromX, fromZ, knock = 6, opts = {}) {
 	vignette(); shake = Math.max(shake, 0.3); sfx.hurt(); if (!opts.pure) cues.hurt(fromX, fromZ);
 	particles.emit({ x: P.pos.x, y: P.pos.y + 1.2, z: P.pos.z }, { count: 12, color: 0xff6633, speed: 5, life: 0.4, size: 0.3 });
 	if (P.hp <= 0) playerDie();
+	else if (!opts.pure && Math.random() < 0.35) { // a Rotling that lands a blow snickers about it
+		const g = enemies.find(e => e.T.proc === 'rotling' && !e.dead && Math.hypot(e.root.position.x - fromX, e.root.position.z - fromZ) < 4);
+		if (g) setTimeout(() => sfx.goblin('laugh', g.root.position.x, g.root.position.z, g.T.scale || 1), 350);
+	}
 }
 function playerDie() {
 	P.hp = 0; P.dead = true; P.deathT = 4.5; P.attack.active = false; P.lock = null; P.rush = null; P.flurryT = 0; $('flurry').classList.remove('on');
@@ -1530,7 +1537,7 @@ function makeGlider(c) {
 }
 function openGlider() {
 	P.gliding = true; P.vy = Math.max(P.vy, -3);
-	sfx.whoosh(); hintsShown.add('glide');
+	sfx.glider(); hintsShown.add('glide');
 }
 function closeGlider() { P.gliding = false; }
 function updateGlider(dt) {
@@ -1855,7 +1862,7 @@ function bowDown() {
 	if (P.dead || P.mounted || P.gliding || dialogOpen || invOpen || UHS.aiming || (UH && UH.held)) return;
 	if (!curBow()) { if (P.bows.length) log('🏹 Equip a bow from the inventory (<span class="kbd">Tab</span>).'); return; }
 	if (P.arrows <= 0) { cues.bubble('<span class="no">🏹</span>', true); return; }
-	P.aim = { t: 0 }; P.attack.active = false; P.charge = null; P.emote = null; sfx.uhTurn();
+	P.aim = { t: 0 }; P.attack.active = false; P.charge = null; P.emote = null; sfx.bowDraw();
 }
 function bowUp() {
 	const A = P.aim; if (!A) return; P.aim = null;
@@ -1900,7 +1907,7 @@ function pickUpWeapon(gw) {
 		const kind = WEAPONS[gw.id].kind, list = kind === 'bow' ? P.bows : P.shields, max = kind === 'bow' ? MAX_BOWS : MAX_SHIELDS;
 		if (list.length >= max) { log(`🎒 You can't carry more ${kind}s (${max}). Drop one from the inventory (<span class="kbd">Tab</span>).`); return; }
 		groundWeapons.splice(i, 1); scene.remove(gw.mesh);
-		addGear(gw.id, gw.dur); sfx.chest(); return;
+		addGear(gw.id, gw.dur); sfx.pickup(); return;
 	}
 	if (P.weapons.length >= MAX_WEAPONS) {
 		const cur = curWeapon();
@@ -1909,7 +1916,7 @@ function pickUpWeapon(gw) {
 		log(`You swap your ${cur.name} for the ${WEAPONS[gw.id].name}.`);
 	}
 	groundWeapons.splice(i, 1); scene.remove(gw.mesh);
-	addWeapon(gw.id, gw.dur); sfx.chest();
+	addWeapon(gw.id, gw.dur); sfx.pickup();
 }
 function updateGroundWeapons(dt) {
 	for (let i = groundWeapons.length - 1; i >= 0; i--) {
@@ -2259,7 +2266,7 @@ function updateForage(dt) {
 function gather(f) {
 	if (f.regrow > 0) return;
 	f.regrow = 300; f.mesh.visible = false;
-	addItem(f.id, 1); sfx.coin();
+	addItem(f.id, 1); sfx.gather();
 	ftext.add({ x: f.x, y: f.y + 1.2, z: f.z }, '+1 ' + INGREDIENTS[f.id].name, 'heal', 0.8);
 	hint('forage', '🧺 You gathered an ingredient! Cook ingredients at any fire (<span class="kbd">E</span>) or open your bag with <span class="kbd">B</span> to eat them raw.');
 }
@@ -2780,7 +2787,7 @@ function shootArrow(e, dist) {
 	const th = disc >= 0 ? Math.atan((v * v - Math.sqrt(disc)) / (g * D)) : Math.PI / 4;
 	const dir = new THREE.Vector3(hx / D * Math.cos(th), Math.sin(th), hz / D * Math.cos(th));
 	fireProjectile(o, dir, v, 'enemy', e.dmg, { r: 0.12, color: 0xe8e0c8, grav: g, arrow: true });
-	sfx.shoot(dist);
+	sfx.twang(o.x, o.z);
 }
 // ---- Rotling bruisers: heave the spiked club overhead (a long, readable wind-up), then smash the ground in front
 function bruiserAI(e, dt, dx, dz, dist, mvx, mvz) {
@@ -2812,7 +2819,7 @@ function bruiserAI(e, dt, dx, dz, dist, mvx, mvz) {
 		face = null; if (e.t <= 0) e.action = null;
 	} else {
 		if (dist > 2.6) { mvx += nx * e.T.run * (1 + e.tier * 0.05); mvz += nz * e.T.run * (1 + e.tier * 0.05); anim = 'run'; }
-		if (dist < 3.6 && e.cd <= 0) { e.action = 'windup'; e.t = Math.max(0.55, 0.85 - e.tier * 0.06); e.cd = rand(1.6, 2.6); }
+		if (dist < 3.6 && e.cd <= 0) { e.action = 'windup'; e.t = Math.max(0.55, 0.85 - e.tier * 0.06); e.cd = rand(1.6, 2.6); sfx.goblin('attack', e.root.position.x, e.root.position.z, e.T.scale || 1); }
 	}
 	return { mvx, mvz, face, anim, ts: 1 };
 }
@@ -2851,7 +2858,7 @@ function ghoulAI(e, dt, dx, dz, dist, mvx, mvz) {
 			const weave = dist > 6 ? 0.45 : 0.2;
 			mvx += (nx - nz * e.strafe * weave) * e.T.run; mvz += (nz + nx * e.strafe * weave) * e.T.run; anim = 'run';
 		} else { mvx += -nz * e.strafe * e.T.walk; mvz += nx * e.strafe * e.T.walk; anim = 'walk'; }
-		if (dist < 5.5 && e.cd <= 0 && Math.abs(P.pos.y - e.y) < 2) { e.action = 'windup'; e.t = 0.42; e.cd = rand(1.4, 2.6); }
+		if (dist < 5.5 && e.cd <= 0 && Math.abs(P.pos.y - e.y) < 2) { e.action = 'windup'; e.t = 0.42; e.cd = rand(1.4, 2.6); if (Math.random() < 0.6) sfx.goblin('attack', e.root.position.x, e.root.position.z, e.T.scale || 1); }
 	}
 	return { mvx, mvz, face, anim, ts };
 }
@@ -3311,7 +3318,7 @@ function meleeAI(e, dt, dx, dz, dist, mvx, mvz) {
 		if (Math.random() < dt * 0.6) e.strafe *= -1;
 		if (dist > S.range * 0.8 * s) { const weave = dist > 6 ? 0.35 : 0.1; mvx += (nx - nz * e.strafe * weave) * e.T.run; mvz += (nz + nx * e.strafe * weave) * e.T.run; anim = 'run'; }
 		else { mvx += -nz * e.strafe * e.T.walk * 0.6; mvz += nx * e.strafe * e.T.walk * 0.6; anim = 'walk'; }
-		if (dist < S.range * s && e.cd <= 0 && Math.abs(P.pos.y - e.y) < 2) { e.action = 'windup'; e.t = Math.max(0.35, S.wind / W.speed - e.tier * 0.04); e.cd = rand(1.5, 2.6) / W.speed; }
+		if (dist < S.range * s && e.cd <= 0 && Math.abs(P.pos.y - e.y) < 2) { e.action = 'windup'; e.t = Math.max(0.35, S.wind / W.speed - e.tier * 0.04); e.cd = rand(1.5, 2.6) / W.speed; if (Math.random() < 0.6) sfx.goblin('attack', e.root.position.x, e.root.position.z, e.T.scale || 1); }
 	}
 	return { mvx, mvz, face, anim, ts: 1 };
 }
@@ -3319,6 +3326,7 @@ function meleeAI(e, dt, dx, dz, dist, mvx, mvz) {
 function aggro(e) {
 	if (e.aggro || e.dead || P.dead) return;
 	e.aggro = true; e.state = 'fight';
+	if (e.T.proc === 'rotling' && !e.hidden) setTimeout(() => sfx.goblin('spot', e.root.position.x, e.root.position.z, e.T.scale || 1), Math.random() * 250);
 	if (e.type === 'boss') $('bossbar').classList.remove('hidden');
 	if (e.camp) for (const o of e.camp.enemies) if (!o.aggro && !o.dead && Math.hypot(o.root.position.x - e.root.position.x, o.root.position.z - e.root.position.z) < 35) { o.aggro = true; o.state = 'fight'; o.cd = rand(0.5, 2); }
 }
@@ -3344,6 +3352,7 @@ function damageEnemy(e, dmg, dx, dz, knock, up = 0) {
 	ftext.add({ x: hp.x, y: hp.y + e.T.height * 0.5, z: hp.z }, dmg + (crit ? '!' : ''), crit ? 'crit' : 'dmg');
 	particles.emit(hp, { count: crit ? 26 : 14, color: crit ? 0xffd23f : 0xffaa44, speed: 7, life: 0.35, size: 0.35, gravity: 10 });
 	if (crit) sfx.crit();
+	if (e.T.proc === 'rotling' && e.hp > 0 && clock - (e.yelpT || -9) > 0.35) { e.yelpT = clock; sfx.goblin('hurt', e.root.position.x, e.root.position.z, e.T.scale || 1); }
 	aggro(e);
 	if (e.hp <= 0) killEnemy(e);
 }
@@ -3352,7 +3361,8 @@ function killEnemy(e) {
 	e.dead = true; e.deathT = 0; e.hp = 0; e.action = null;
 	P.kills++;
 	const d = Math.hypot(e.root.position.x - P.pos.x, e.root.position.z - P.pos.z);
-	sfx.enemyDie(d);
+	sfx.enemyDie(d); sfx.lastKill = sfx.ctx ? sfx.ctx.currentTime : 0;
+	if (e.T.proc === 'rotling') sfx.goblin('die', e.root.position.x, e.root.position.z, e.T.scale || 1);
 	gainXP(Math.round(e.T.xp * (1 + e.tier * 0.4)));
 	const g = Math.round(rand(e.T.gold[0], e.T.gold[1]) * (1 + e.tier * 0.3));
 	const coins = Math.min(12, Math.ceil(g / 4));
@@ -3378,6 +3388,7 @@ function killEnemy(e) {
 function updateEnemy(e, dt) {
 	const pos = e.root.position;
 	const dx = P.pos.x - pos.x, dz = P.pos.z - pos.z, dist = Math.hypot(dx, dz);
+	if (e.T.proc === 'rotling' && !e.dead && !e.aggro && !e.hidden && dist < 32 && (e.chatT = (e.chatT ?? rand(2, 9)) - dt) <= 0) { e.chatT = rand(4, 12); sfx.goblin('chatter', pos.x, pos.z, e.T.scale || 1); } // unaware Rotlings jabber among themselves
 	if (e.dead) {
 		e.deathT += dt;
 		if (e.T.crumble) {
@@ -3610,7 +3621,7 @@ function updateProjectiles(dt) {
 		if (!hit && p.y < getHeight(p.x, p.z)) hit = true;
 		if (hit || pr.life <= 0) {
 			if (pr.arrow) { // arrows don't burst: they stick in the ground for a while, or vanish on a hit
-				if (hit && !pr.hitPlayer && !pr.direct) { stuckArrows.push({ mesh: pr.mesh, t: 8 }); dust.emit(p, { count: 3, color: 0x8a7a60, size: 0.3, life: 0.4, alpha: 0.5 }); }
+				if (hit && !pr.hitPlayer && !pr.direct) { stuckArrows.push({ mesh: pr.mesh, t: 8 }); sfx.arrowHit(p.x, p.z); dust.emit(p, { count: 3, color: 0x8a7a60, size: 0.3, life: 0.4, alpha: 0.5 }); }
 				else { if (hit && pr.direct) explode(pr); scene.remove(pr.mesh); }
 				projectiles.splice(i, 1); continue;
 			}
@@ -4110,13 +4121,14 @@ function updateZone() {
 		if (z) {
 			const sub = z.kind === 'village' ? 'Village · safe haven' : z.kind === 'camp' ? (CAMPS.find(c => c.id === z.id).cleared ? 'Liberated' : 'Bandit camp') : z.kind === 'fort' ? (bossDefeated ? 'Conquered' : 'Stronghold of Warlord Vex') : 'Ancient shrine';
 			banner(z.name, sub, 2.5);
+			if (z.kind !== 'camp' && z.kind !== 'fort') sfx.discover();
 		}
 		P.zone = z;
 	}
 	const { biome, weight } = biomeAt(P.pos.x, P.pos.z);
 	if (weight > 0.6 && biome !== P.biome) {
 		const first = !P.biome; P.biome = biome;
-		if (!first && !P.zone) { banner(biome.name, biome.sub, 2.5); log(`🧭 You enter ${biome.name}.`, '#cfe6ff'); }
+		if (!first && !P.zone) { banner(biome.name, biome.sub, 2.5); log(`🧭 You enter ${biome.name}.`, '#cfe6ff'); sfx.discover(); }
 	}
 }
 
@@ -4262,12 +4274,12 @@ function openInv(tab) {
 	invOpen = true; if (tab) invTab = tab; invSel = 0;
 	if (document.pointerLockElement) document.exitPointerLock();
 	$('inv').classList.remove('hidden'); $('hud').classList.add('hidden');
-	renderInv(); sfx.uhTurn();
+	renderInv(); sfx.ui('open');
 }
 function closeInv() {
 	if (!invOpen) return;
 	invOpen = false; $('inv').classList.add('hidden'); $('hud').classList.remove('hidden');
-	sfx.uhOff(); requestLock();
+	sfx.ui('close'); requestLock();
 }
 function invList() {
 	const L = [];
@@ -4388,7 +4400,7 @@ function invAction(act) {
 }
 function invMove(d) {
 	const pick = invItems.map((it, i) => it.type === 'label' ? -1 : i).filter(i => i >= 0); if (!pick.length) return;
-	let k = pick.indexOf(invSel); k = Math.max(0, Math.min(pick.length - 1, k + d)); invSel = pick[k]; renderInv(); sfx.uhTurn();
+	let k = pick.indexOf(invSel); k = Math.max(0, Math.min(pick.length - 1, k + d)); invSel = pick[k]; renderInv(); sfx.ui('move');
 }
 function invTabStep(d) { const i = INV_TABS.findIndex(t => t[0] === invTab); invTab = INV_TABS[(i + d + INV_TABS.length) % INV_TABS.length][0]; invSel = 0; renderInv(); sfx.uhTurn(); }
 $('inv').addEventListener('click', (e) => {
@@ -4746,9 +4758,9 @@ addEventListener('keydown', (e) => {
 		case 'KeyE': if (UH && UH.held) uhGlue(); else interact(); break;
 		case 'KeyQ': dash(); break;
 		case 'KeyR': drinkPotion(); break;
-		case 'KeyH': if (!P.mounted && !P.dead) P.emote = P.emote ? null : 'dance'; break;
-		case 'KeyM': mapOpen = !mapOpen; $('bigmap').classList.toggle('hidden', !mapOpen); break;
-		case 'KeyV': if (!P.mounted && !P.dead) P.emote = 'wave'; break;
+		case 'KeyH': if (!P.mounted && !P.dead) { P.emote = P.emote ? null : 'dance'; if (P.emote) sfx.voice('yay'); } break;
+		case 'KeyM': mapOpen = !mapOpen; $('bigmap').classList.toggle('hidden', !mapOpen); sfx.ui('map'); break;
+		case 'KeyV': if (!P.mounted && !P.dead) { P.emote = 'wave'; sfx.voice('hello'); } break;
 		case 'KeyC': quickDown('weapons'); break;
 		case 'KeyZ': quickDown('food'); break;
 		case 'KeyX': if (UH && UH.held) uhUnglue(); else dropCurrentWeapon(); break;
@@ -4787,6 +4799,7 @@ document.addEventListener('pointerlockchange', () => {
 	locked = document.pointerLockElement === renderer.domElement;
 	if (!locked && running && !dialogOpen && !invOpen && !QS.open && !P.dead) { paused = true; $('pause').classList.remove('hidden'); }
 });
+for (const k of ['music', 'sfx']) { const el = $('vol-' + k); el.value = sfx.vol[k]; el.oninput = () => { sfx.init(); sfx.setVolume(k, +el.value); if (k === 'sfx') sfx.ui('move'); }; }
 $('btn-resume').onclick = () => { paused = false; $('pause').classList.add('hidden'); requestLock(); };
 $('btn-save').onclick = () => saveGame();
 addEventListener('resize', () => {
@@ -5040,7 +5053,6 @@ function frame(now) {
 		if (grass) { grass.mesh.visible = !P.cave; grass.update(clock, P.pos.x, P.pos.z, P.pos); } updateWeather(dt); updateGolem(dt); updateGear(dt); $('crosshair').classList.toggle('bow', !!P.aim);
 		updateInteract(); updateZone(); updateQuestUI();
 		saveTimer -= dt; if (saveTimer <= 0) { saveTimer = 45; saveGame(true); }
-		if ((birdSfxT -= dt) <= 0) { birdSfxT = rand(2, 7); if (!isNight) sfx.bird(); }
 	} else if (invOpen) { // the hero poses for the inventory screen
 		P.anim.play('idle', { fade: 0.25 }); P.anim.update(dt); P.pivot.rotation.set(0, 0, 0); particles.update(dt);
 	} else if (!running) {
@@ -5064,11 +5076,54 @@ function frame(now) {
 	if (running) { camera.updateMatrixWorld(); HERO_VIEW.value.set(P.pos.x, P.pos.y + 0.8, P.pos.z).applyMatrix4(camera.matrixWorldInverse); }
 	if (active) cues.update(dt, clock, P, enemies, currentGoal()); else if (cues && !paused) cues.hide();
 	updateCulling(dt);
+	updateAudio(dt);
 	scene.updateMatrixWorld();
 	renderer.shadowMap.needsUpdate = (shadowTick++ & 1) === 0;
 	renderer.render(scene, camera);
 	adaptResolution(now);
 }
+// ---- sound: pick the music for the moment and feed the ambience what the hero is doing (js/audio.js)
+let fightUntil = 0, fightMood = 'combat', audioShoreT = 0, audioShore = 0;
+function updateAudio(dt) {
+	if (!sfx.ctx) return;
+	let mood = 'title';
+	const pp = running && P.pos ? P.pos : camera.position;
+	if (running) {
+		let fight = null;
+		for (const e of enemies) {
+			if (e.dead || !e.aggro || e.hidden) continue;
+			const big = e.T.boss || e.type === 'colossus', d = Math.hypot(e.root.position.x - pp.x, e.root.position.z - pp.z);
+			if (d < (big ? 75 : 42)) { if (big) fight = 'boss'; else if (!fight) fight = 'combat'; }
+		}
+		if (fight) { fightUntil = sfx.now + 4; fightMood = fight; } // real seconds, so slow frames don't stretch it
+		const biome = P.biome ? P.biome.id : 'meadow';
+		if (P.dead) mood = null;
+		else if (sfx.now < fightUntil) mood = fightMood;
+		else if (P.cave) mood = 'cave';
+		else if (PZ.s || (P.zone && P.zone.kind === 'shrine')) mood = 'shrine';
+		else if (P.zone && P.zone.kind === 'village') mood = isNight ? 'village-night' : 'village';
+		else if (isNight) mood = 'night';
+		else mood = 'explore:' + (inPlateau(pp.x, pp.z, 30) ? 'plateau' : biome);
+	}
+	sfx.music.set(mood);
+	sfx.listen(camera.position.x, camera.position.z, cam.yaw);
+	if ((audioShoreT -= dt) <= 0) { // how much open water is around: sample the ground in a ring
+		audioShoreT = 0.5; let wet = 0;
+		for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, r = i % 2 ? 14 : 28; if (getHeight(pp.x + Math.sin(a) * r, pp.z + Math.cos(a) * r) < 0) wet++; }
+		audioShore = P.cave ? 0 : Math.min(1, wet / 5);
+	}
+	let fire = 0; for (const f of fires) { const d = Math.hypot(f.pos.x - pp.x, f.pos.z - pp.z); if (d < 14) fire = Math.max(fire, 1 - d / 14); }
+	const sp = running ? Math.hypot(P.vx || 0, P.vz || 0) : 0;
+	sfx.amb.update(dt, {
+		running, dead: P.dead, paused: paused || invOpen || dialogOpen, muffle: running && (paused || invOpen || mapOpen),
+		biome: (running && P.biome ? P.biome.id : biomeAt(pp.x, pp.z).biome.id), dayF, y: pp.y, cave: !!(running && P.cave), indoor: !!indoor,
+		gliding: running && P.gliding, climbing: running && P.climbing, onGround: running && (P.onGround || P.climbing) && !P.mounted, speed: sp,
+		uh: !!(running && UH && UH.held), shore: audioShore, fire,
+	});
+}
+// the first click or key anywhere wakes the sound (browsers keep it silent until then), so the title plays its theme
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => sfx.init(), { passive: true });
+
 // hidden top-level objects (far creatures, people, plants) skip their matrix update; they catch up when shown again
 scene.updateMatrixWorld = function () { for (const o of this.children) if (o.visible) o.updateMatrixWorld(false); };
 // shadows refresh every second frame
@@ -5098,4 +5153,4 @@ init().catch((err) => { console.error(err); $('loadtxt').textContent = 'Failed t
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.GAME = { get cues() { return cues; }, THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, addGear, bowDown, bowUp, curBow, curShield, hurtPlayer, cam: cam, openInvTab: (t) => openInv(t), pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };
+window.GAME = { sfx, get cues() { return cues; }, THREE_M4: THREE.Matrix4, HOUSES, weaponMesh, makeFolk, TUT, TSTEPS, PLATEAU, equipArmor, giveArmor, SETS, ARMOR, interact, get currentInteract() { return currentInteract; }, ASSETS, makeCharacter, giveArmor, equipArmor, totalDefense, setBonus, openInv, closeInv, get invOpen() { return invOpen; }, QS, spinAttack, get UH() { return UH; }, UHS, toggleUltrahand, uhClick,  Box3: THREE.Box3, damageEnemy, setTime: (t) => { dayTime = t; updateDay(0); }, P, enemies, horses, npcs, VILLAGES, CAMPS, FORTRESS, SHRINES, CHESTS, keys, cam, startGame, getHeight, camera, scene, renderer, get boss() { return boss; }, get warden() { return warden; }, get grass() { return grass; }, hazards, forage, fires, addItem, addWeapon, TOWERS, CAVES, colossi, PZ, activateTower, enterCave, leaveCave, beginShrine, strikePillar, groundWeapons, dropW: spawnGroundWeapon, armRotling, addGear, bowDown, bowUp, curBow, curShield, hurtPlayer, cam: cam, openInvTab: (t) => openInv(t), pickUpWeapon, toggleLock, triggerFlurry, curWeapon, projectiles, spawnEnemy };

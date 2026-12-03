@@ -250,6 +250,9 @@
 		#inv .inv-stats { left: 14px; bottom: 10px; font-size: 12px; gap: 10px; }
 		#quick { transform: translateX(-50%) scale(.8); transform-origin: top center; }
 	}
+#pause .vol { display: flex; gap: 22px; justify-content: center; margin: 16px 0 4px; color: #ddd; font-size: 14px; }
+#pause .vol label { display: flex; align-items: center; gap: 8px; }
+#pause .vol input { width: 120px; accent-color: #7dffb0; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./lib/three-smooth.js", "three/addons/": "./lib/addons/" } }
@@ -317,6 +320,7 @@
 	<div class="panel" style="text-align:center">
 		<h1 style="margin:0 0 10px;font-family:Georgia,serif;letter-spacing:4px">PAUSED</h1>
 		<p style="color:#bbb;margin:0">Click Resume to recapture the mouse.</p>
+		<div class="vol"><label>🎵 Music <input id="vol-music" type="range" min="0" max="1" step="0.05"></label><label>🔊 Sound <input id="vol-sfx" type="range" min="0" max="1" step="0.05"></label></div>
 		<div class="btns"><button id="btn-resume">Resume</button><button id="btn-save" class="alt">Save</button></div>
 	</div>
 </div>
