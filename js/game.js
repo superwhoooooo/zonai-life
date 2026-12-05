@@ -2826,6 +2826,7 @@ function bruiserAI(e, dt, dx, dz, dist, mvx, mvz) {
 
 function ghoulAI(e, dt, dx, dz, dist, mvx, mvz) {
 	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1);
+	if (e.action === 'burrow' && e.aggro) { e.action = 'emerge'; e.t = 1.4 * (1 - e.emergeK); } // hit or spotted while digging in: climb back out and fight
 	if (e.action === 'emerge' || e.action === 'burrow') {
 		e.t -= dt;
 		e.emergeK = e.action === 'emerge' ? 1 - Math.max(0, e.t) / 1.4 : Math.max(0, e.t / 1.2);
@@ -3286,7 +3287,7 @@ const STRIKE = {
 	thrust: { range: 3.8, wind: 0.5, swing: 0.3, hitAt: 0.18, rec: 0.6, lunge: 9, reach: 1.9, r: 1.0, knock: 9 },
 };
 function meleeAI(e, dt, dx, dz, dist, mvx, mvz) {
-	if (!e.held || e.held.style === 'bow') return ghoulAI(e, dt, dx, dz, dist, mvx, mvz);
+	if (!e.held || e.held.style === 'bow' || e.action === 'emerge' || e.action === 'burrow') return ghoulAI(e, dt, dx, dz, dist, mvx, mvz); // digging in or out is the same with or without a weapon
 	if (e.held.style === 'slam' && e.type === 'bruiser') return bruiserAI(e, dt, dx, dz, dist, mvx, mvz);
 	if (!e.aggro) { if (e.action !== 'pickup') e.action = null; return null; }
 	const pos = e.root.position, nx = dx / (dist || 1), nz = dz / (dist || 1), s = e.T.scale || 1, S = STRIKE[e.held.style], W = WEAPONS[e.held.id];
@@ -3418,10 +3419,11 @@ function updateEnemy(e, dt) {
 	else if (!e.aggro && !P.dead && P.mounted && dist < e.T.aggro * 0.7) aggro(e);
 	const leash = e.patrol ? 110 : e.type === 'boss' ? 60 : 65;
 	if (e.aggro && (P.dead || dist > 75 || Math.hypot(pos.x - e.home.x, pos.z - e.home.z) > leash || inSafeVillage(P.pos))) {
-		e.aggro = false; e.state = 'return'; e.action = null;
+		e.aggro = false; e.state = 'return'; if (e.action !== 'emerge' && e.action !== 'burrow') e.action = null;
 		if (e.type === 'boss') $('bossbar').classList.add('hidden');
 	}
 
+	if (e.type === 'ghoul' && e.action !== 'emerge' && e.action !== 'burrow' && (e.emergeK ?? 1) < 1) { e.action = 'emerge'; e.t = 1.4 * (1 - e.emergeK); } // never stuck half-buried, invisible and unhittable
 	let custom = seekWeapon(e, dt);
 	const ai = e.ai || e.T.ai;
 	if (!custom && ai && (e.aggro || e.T.aiIdle || e.action === 'emerge' || e.action === 'burrow')) {
